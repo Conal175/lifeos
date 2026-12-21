@@ -5,8 +5,9 @@
 -- Supabase SQL Editor (SQL Editor > New Query > Run)
 -- =====================================================
 
--- 1. Enable Row Level Security
-ALTER DATABASE postgres SET "app.jwt_secret" TO 'your-jwt-secret';
+-- 1. Fresh setup: run this file, then supabase/migrations/20261221000000_phase1_reliability.sql
+--    and supabase/migrations/20261221010000_phase2_backup.sql, in that order.
+-- Existing databases: run only the migrations not yet applied (they are safe to repeat).
 
 -- =====================================================
 -- PROFILES TABLE (User settings & preferences)
@@ -49,7 +50,7 @@ CREATE OR REPLACE TRIGGER on_auth_user_created
 CREATE TABLE IF NOT EXISTS transactions (
   id TEXT PRIMARY KEY,
   user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
-  type TEXT NOT NULL CHECK (type IN ('income', 'expense')),
+  type TEXT NOT NULL CHECK (type IN ('income', 'expense', 'transfer')),
   amount DECIMAL(15,2) NOT NULL,
   category TEXT NOT NULL,
   description TEXT,
@@ -97,6 +98,7 @@ CREATE TABLE IF NOT EXISTS debts (
   description TEXT,
   due_date DATE,
   completed BOOLEAN DEFAULT FALSE,
+  paid_amount DECIMAL(15,2) DEFAULT 0,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -153,12 +155,13 @@ CREATE TABLE IF NOT EXISTS tasks (
   title TEXT NOT NULL,
   description TEXT,
   priority TEXT CHECK (priority IN ('low', 'medium', 'high', 'urgent')),
-  status TEXT CHECK (status IN ('todo', 'in_progress', 'done')) DEFAULT 'todo',
+  status TEXT CHECK (status IN ('todo', 'in_progress', 'review', 'done')) DEFAULT 'todo',
+  assignee TEXT,
   category TEXT,
   due_date DATE,
   estimated_hours DECIMAL(5,2),
   completed BOOLEAN DEFAULT FALSE,
-  completed_at DATE,
+  completed_at TIMESTAMPTZ,
   subtasks JSONB DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -179,6 +182,7 @@ CREATE TABLE IF NOT EXISTS events (
   title TEXT NOT NULL,
   description TEXT,
   date DATE NOT NULL,
+  end_date DATE,
   start_time TIME,
   end_time TIME,
   color TEXT,

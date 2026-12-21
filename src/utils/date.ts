@@ -1,131 +1,92 @@
-/**
- * Date utility functions using local timezone
- * Fixes timezone bug where toISOString() returns UTC time
- */
+import { addDays } from 'date-fns';
 
-/**
- * Get local date string in YYYY-MM-DD format
- * @param date - Date object (defaults to current date)
- * @returns string in YYYY-MM-DD format using local timezone
- */
+export const APP_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+
+const dateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: APP_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+});
+const timeFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: APP_TIME_ZONE, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+
+function part(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes): string {
+  return parts.find(item => item.type === type)?.value || '00';
+}
+
+/** Calendar date in Vietnam, regardless of the browser timezone. */
 export function getLocalDateString(date: Date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  const parts = dateFormatter.formatToParts(date);
+  return `${part(parts, 'year')}-${part(parts, 'month')}-${part(parts, 'day')}`;
 }
 
-/**
- * Get local datetime string in ISO-like format for display
- * @param date - Date object (defaults to current date)
- * @returns string in YYYY-MM-DDTHH:mm:ss format using local timezone
- */
+export function getLocalTimeString(date: Date = new Date()): string {
+  const parts = timeFormatter.formatToParts(date);
+  return `${part(parts, 'hour')}:${part(parts, 'minute')}:${part(parts, 'second')}`;
+}
+
 export function getLocalDateTimeString(date: Date = new Date()): string {
-  const dateStr = getLocalDateString(date);
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  const seconds = String(date.getSeconds()).padStart(2, '0');
-  return `${dateStr}T${hours}:${minutes}:${seconds}`;
+  return `${getLocalDateString(date)}T${getLocalTimeString(date)}`;
 }
 
-/**
- * Parse a date string and return local date string
- * @param dateString - Date string to parse
- * @returns string in YYYY-MM-DD format
- */
+/** Parse a calendar date without interpreting YYYY-MM-DD as UTC. */
+export function parseLocalDate(value: string | Date): Date {
+  if (value instanceof Date) return value;
+  const date = value.split('T')[0];
+  const [year, month, day] = date.split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
+export function calendarDate(value: string | Date): string {
+  if (value instanceof Date) return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+  return value.split('T')[0];
+}
+
 export function parseToLocalDateString(dateString: string): string {
-  const date = new Date(dateString);
-  return getLocalDateString(date);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateString)) return dateString;
+  return getLocalDateString(new Date(dateString));
 }
 
-/**
- * Check if two dates are the same day (local timezone)
- * @param date1 - First date
- * @param date2 - Second date
- * @returns boolean
- */
+export function todayDate(): Date {
+  return parseLocalDate(getLocalDateString());
+}
+
 export function isSameDay(date1: Date, date2: Date): boolean {
   return getLocalDateString(date1) === getLocalDateString(date2);
 }
 
-/**
- * Get date N days ago
- * @param days - Number of days ago
- * @returns Date object
- */
 export function getDaysAgo(days: number): Date {
-  const date = new Date();
-  date.setDate(date.getDate() - days);
-  date.setHours(0, 0, 0, 0);
-  return date;
+  return addDays(todayDate(), -days);
 }
 
-/**
- * Get date N days from now
- * @param days - Number of days in the future
- * @returns Date object
- */
 export function getDaysFromNow(days: number): Date {
-  const date = new Date();
-  date.setDate(date.getDate() + days);
-  date.setHours(0, 0, 0, 0);
-  return date;
+  return addDays(todayDate(), days);
 }
 
-/**
- * Calculate streak from an array of completed date strings
- * @param completedDates - Array of date strings in YYYY-MM-DD format
- * @returns number - current streak count
- */
+export function isDateOverdue(date: string | null | undefined, today = getLocalDateString()): boolean {
+  return Boolean(date && calendarDate(date) < today);
+}
+
 export function calculateStreak(completedDates: string[]): number {
-  if (!completedDates || completedDates.length === 0) return 0;
-  
-  // Sort dates descending
-  const sortedDates = [...completedDates].sort((a, b) => b.localeCompare(a));
-  
+  if (!completedDates?.length) return 0;
+  const dates = new Set(completedDates.map(calendarDate));
   const today = getLocalDateString();
-  const yesterday = getLocalDateString(getDaysAgo(1));
-  
-  // Check if the most recent date is today or yesterday
-  const mostRecent = sortedDates[0];
-  if (mostRecent !== today && mostRecent !== yesterday) {
-    return 0; // Streak is broken
-  }
-  
+  const yesterday = calendarDate(getDaysAgo(1));
+  if (!dates.has(today) && !dates.has(yesterday)) return 0;
+  let checkDate = dates.has(today) ? todayDate() : getDaysAgo(1);
   let streak = 0;
-  let checkDate = new Date();
-  
-  // If today is not completed, start from yesterday
-  if (mostRecent === yesterday) {
-    checkDate = getDaysAgo(1);
+  while (dates.has(calendarDate(checkDate))) {
+    streak++;
+    checkDate = addDays(checkDate, -1);
   }
-  
-  // Count consecutive days
-  for (let i = 0; i < 365; i++) {
-    const dateStr = getLocalDateString(checkDate);
-    if (completedDates.includes(dateStr)) {
-      streak++;
-      checkDate.setDate(checkDate.getDate() - 1);
-    } else {
-      break;
-    }
-  }
-  
   return streak;
 }
 
-/**
- * Format a date string to display format
- * @param dateString - Date string in YYYY-MM-DD format
- * @param locale - Locale string (default: 'vi-VN')
- * @returns Formatted date string
- */
 export function formatDisplayDate(dateString: string, locale: string = 'vi-VN'): string {
-  const date = new Date(dateString + 'T00:00:00');
-  return date.toLocaleDateString(locale, {
-    weekday: 'short',
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric'
-  });
+  return parseLocalDate(dateString).toLocaleDateString(locale, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+export function formatLocalDateTime(value: string | Date): string {
+  const date = typeof value === 'string' ? new Date(value) : value;
+  const [day, time] = getLocalDateTimeString(date).split('T');
+  return `${day.split('-').reverse().join('/')} ${time.slice(0, 5)}`;
 }

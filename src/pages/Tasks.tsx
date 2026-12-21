@@ -1,18 +1,19 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData';
-import { Task, Subtask } from '../types';
-import { Plus, Trash2, X, CheckCircle2, Circle, ChevronDown, ChevronRight, Flag, Calendar, Search, Filter, LayoutGrid, Table2, Clock, AlertTriangle, Users, Tag, ListChecks, ArrowUpDown, Eye, Layers, Edit2 } from 'lucide-react';
-import { format, subWeeks, eachDayOfInterval, startOfWeek, getDay, differenceInDays, isPast, isToday } from 'date-fns';
-import { vi } from 'date-fns/locale';
+import { Task } from '../types';
+import { Plus, Trash2, X, CheckCircle2, Circle, ChevronDown, ChevronRight, Calendar, LayoutGrid, Table2, Clock, AlertTriangle, ListChecks, Eye, Layers, Edit2 } from 'lucide-react';
+import { format } from 'date-fns';
+import { getLocalDateString, isDateOverdue, parseLocalDate } from '../utils/date';
+import { DataFeedback } from '../components/DataFeedback';
 
 const priorityConfig = { low: { label: 'Thấp', color: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300', dot: 'bg-blue-500', border: 'border-l-blue-500' }, medium: { label: 'Trung bình', color: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300', dot: 'bg-yellow-500', border: 'border-l-yellow-500' }, high: { label: 'Cao', color: 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300', dot: 'bg-orange-500', border: 'border-l-orange-500' }, urgent: { label: 'Khẩn cấp', color: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300', dot: 'bg-red-500', border: 'border-l-red-500' } };
 const statusConfig = { todo: { label: 'Chờ làm', color: 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300', icon: '📋' }, in_progress: { label: 'Đang làm', color: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300', icon: '🔄' }, review: { label: 'Đang review', color: 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300', icon: '👁️' }, done: { label: 'Hoàn thành', color: 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300', icon: '✅' } };
-const categoryColors: Record<string, string> = { 'Công việc': 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300', 'Học tập': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300', 'Sức khỏe': 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300', 'Cá nhân': 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300', 'Khác': 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300' };
+
 
 export function Tasks() {
   const { user } = useApp();
-  const { data: tasks = [], isLoading, addRecord, updateRecord, deleteRecord } = useTableData<Task>('tasks');
+  const { data: tasks = [], isLoading, addRecord, updateRecord, deleteRecord, error, refetch, mutationError, isSaving } = useTableData<Task>('tasks');
   
   const [showModal, setShowModal] = useState(false);
   const [expandedTasks, setExpandedTasks] = useState<Set<string>>(new Set());
@@ -34,7 +35,7 @@ export function Tasks() {
   // ĐÃ NÂNG CẤP: Form quản lý Subtasks chi tiết
   const [form, setForm] = useState({ 
     title: '', description: '', priority: 'medium' as 'low' | 'medium' | 'high' | 'urgent', 
-    dueDate: new Date().toISOString().split('T')[0], category: 'Công việc', 
+    dueDate: getLocalDateString(), category: 'Công việc',
     status: 'todo' as 'todo' | 'in_progress' | 'review' | 'done', assignee: '', estimatedHours: 0, 
     subtasks: [] as any[]
   });
@@ -54,7 +55,7 @@ export function Tasks() {
       let cmp = 0;
       switch (sortBy) {
         case 'priority': cmp = pOrder[a.priority] - pOrder[b.priority]; break;
-        case 'dueDate': cmp = new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime(); break;
+        case 'dueDate': cmp = (a.dueDate ? parseLocalDate(a.dueDate).getTime() : 0) - (b.dueDate ? parseLocalDate(b.dueDate).getTime() : 0); break;
         case 'status': cmp = sOrder[a.status || 'todo'] - sOrder[b.status || 'todo']; break;
         case 'title': cmp = a.title.localeCompare(b.title); break;
       }
@@ -83,13 +84,12 @@ export function Tasks() {
     updateRecord({ id: taskId, data: { subtasks, status: allDone ? 'done' : anyProg ? 'in_progress' : 'todo', completed: allDone, completedAt: allDone ? new Date().toISOString() : null } });
   };
 
-  const addSubtaskToTask = (taskId: string) => {
+  const addSubtaskToTask = async (taskId: string) => {
     if (!newSubtask.trim()) return;
     const task = tasks.find(t => t.id === taskId);
     if (!task) return;
     const newSub = { id: `s-${Date.now()}`, title: newSubtask, completed: false, status: 'todo' as const, priority: 'medium', dueDate: task.dueDate };
-    updateRecord({ id: taskId, data: { subtasks: [...(task.subtasks || []), newSub] } });
-    setNewSubtask('');
+    if (await updateRecord({ id: taskId, data: { subtasks: [...(task.subtasks || []), newSub] } })) setNewSubtask('');
   };
 
   const deleteSubtaskCtx = (taskId: string, subtaskId: string) => {
@@ -101,7 +101,7 @@ export function Tasks() {
   const toggleExpand = (taskId: string) => setExpandedTasks(prev => { const next = new Set(prev); next.has(taskId) ? next.delete(taskId) : next.add(taskId); return next; });
 
   const closeModal = () => {
-    setForm({ title: '', description: '', priority: 'medium', dueDate: new Date().toISOString().split('T')[0], category: 'Công việc', status: 'todo', assignee: '', estimatedHours: 0, subtasks: [] });
+    setForm({ title: '', description: '', priority: 'medium', dueDate: getLocalDateString(), category: 'Công việc', status: 'todo', assignee: '', estimatedHours: 0, subtasks: [] });
     setEditingTaskId(null);
     setShowModal(false);
   };
@@ -111,7 +111,7 @@ export function Tasks() {
       title: task.title,
       description: task.description || '',
       priority: task.priority,
-      dueDate: task.dueDate ? task.dueDate.split('T')[0] : new Date().toISOString().split('T')[0],
+      dueDate: task.dueDate ? task.dueDate.split('T')[0] : getLocalDateString(),
       category: task.category || 'Công việc',
       status: task.status || 'todo',
       assignee: task.assignee || '',
@@ -122,7 +122,7 @@ export function Tasks() {
     setShowModal(true);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const validSubtasks = form.subtasks.filter(s => s.title.trim()).map((s, i) => {
       const existing = editingTaskId ? tasks.find(t => t.id === editingTaskId)?.subtasks?.find(sub => sub.id === s.id) : null;
@@ -144,20 +144,14 @@ export function Tasks() {
       completed: form.status === 'done',
     };
 
+    let saved = false;
     if (editingTaskId) {
       const existingTask = tasks.find(t => t.id === editingTaskId);
-      updateRecord({ 
-        id: editingTaskId, 
-        data: { 
-          ...taskData, 
-          subtasks: validSubtasks,
-          completedAt: form.status === 'done' && existingTask?.status !== 'done' ? new Date().toISOString() : existingTask?.completedAt
-        } 
-      });
+      saved = await updateRecord({ id: editingTaskId, data: { ...taskData, subtasks: validSubtasks, completedAt: form.status === 'done' ? (existingTask?.completedAt || new Date().toISOString()) : null } });
     } else {
-      addRecord({ ...taskData, createdAt: new Date().toISOString(), subtasks: validSubtasks, userId: user?.id, completedAt: form.status === 'done' ? new Date().toISOString() : null });
+      saved = await addRecord({ ...taskData, createdAt: new Date().toISOString(), subtasks: validSubtasks, userId: user?.id, completedAt: form.status === 'done' ? new Date().toISOString() : null });
     }
-    closeModal();
+    if (saved) closeModal();
   };
 
   if (isLoading) return <div className="p-6 flex justify-center"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div>;
@@ -165,12 +159,13 @@ export function Tasks() {
   const totalTasks = tasks.length;
   const completedCount = tasks.filter(t => t.completed || t.status === 'done').length;
   const inProgressCount = tasks.filter(t => t.status === 'in_progress').length;
-  const overdueCount = tasks.filter(t => !t.completed && t.status !== 'done' && isPast(new Date(t.dueDate)) && !isToday(new Date(t.dueDate))).length;
-  const todayCount = tasks.filter(t => isToday(new Date(t.dueDate)) && !t.completed && t.status !== 'done').length;
+  const overdueCount = tasks.filter(t => !t.completed && t.status !== 'done' && isDateOverdue(t.dueDate)).length;
+  const todayCount = tasks.filter(t => t.dueDate && t.dueDate.split('T')[0] === getLocalDateString() && !t.completed && t.status !== 'done').length;
   const detailTaskData = detailTask ? tasks.find(t => t.id === detailTask) : null;
 
   return (
     <div className="p-4 md:p-6 space-y-4 md:space-y-6">
+      <DataFeedback error={error} mutationError={mutationError} onRetry={refetch} />
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
@@ -186,6 +181,8 @@ export function Tasks() {
         </div>
       </div>
 
+      <button onClick={() => setShowFilters(!showFilters)} className="text-sm text-indigo-600 w-fit">{showFilters ? 'Ẩn bộ lọc' : 'Hiện bộ lọc'}</button>
+      {showFilters && <div className="flex flex-wrap gap-2 text-sm"><input aria-label="Tìm công việc" placeholder="Tìm công việc..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className="border rounded p-2 dark:bg-gray-700 dark:text-white" /><select aria-label="Ưu tiên" value={filterPriority} onChange={e => setFilterPriority(e.target.value)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="all">Tất cả ưu tiên</option>{Object.entries(priorityConfig).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}</select><select aria-label="Trạng thái" value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="all">Tất cả trạng thái</option>{Object.entries(statusConfig).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}</select><select aria-label="Danh mục" value={filterCategory} onChange={e => setFilterCategory(e.target.value)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="all">Tất cả danh mục</option>{categories.map(category => <option key={category} value={category}>{category}</option>)}</select><select aria-label="Sắp xếp" value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="priority">Ưu tiên</option><option value="dueDate">Hạn</option><option value="status">Trạng thái</option><option value="title">Tên</option></select><button onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')} className="border rounded px-3">{sortOrder === 'asc' ? 'Tăng dần' : 'Giảm dần'}</button></div>}
       {/* Stats Cards */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         {[
@@ -235,7 +232,7 @@ export function Tasks() {
                       <td className="px-3 py-3"><select value={task.status || 'todo'} onChange={e => changeTaskStatus(task.id, e.target.value as any)} className={`px-2 py-1 rounded-lg text-xs font-medium border-0 cursor-pointer ${statusConfig[task.status || 'todo'].color}`}><option value="todo">📋 Chờ làm</option><option value="in_progress">🔄 Đang làm</option><option value="review">👁️ Đang review</option><option value="done">✅ Hoàn thành</option></select></td>
                       <td className="px-3 py-3"><span className={`px-2 py-1 rounded-lg text-xs font-medium flex w-fit items-center gap-1 ${pc.color}`}><span className={`w-1.5 h-1.5 rounded-full ${pc.dot}`}></span>{pc.label}</span></td>
                       <td className="px-3 py-3"><div className="w-[80px] bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden"><div className={`h-2 rounded-full transition-all ${progress === 100 ? 'bg-green-500' : 'bg-indigo-500'}`} style={{ width: `${progress}%` }} /></div></td>
-                      <td className="px-3 py-3"><span className="text-xs font-medium dark:text-gray-300">{format(new Date(task.dueDate), 'dd/MM/yyyy')}</span></td>
+                      <td className="px-3 py-3"><span className="text-xs font-medium dark:text-gray-300">{task.dueDate ? format(parseLocalDate(task.dueDate), 'dd/MM/yyyy') : '—'}</span></td>
                       <td className="px-3 py-3 text-center flex items-center justify-center gap-1">
                         <button onClick={() => setDetailTask(task.id)} className="p-1.5 text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-colors" title="Xem chi tiết"><Eye className="w-4 h-4" /></button>
                         <button onClick={() => openEditModal(task)} className="p-1.5 text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-lg transition-colors" title="Sửa"><Edit2 className="w-4 h-4" /></button>
@@ -340,7 +337,7 @@ export function Tasks() {
                 </div>
                 <div className="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3">
                   <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">Hạn chót</div>
-                  <div className="flex items-center gap-1"><Calendar className="w-4 h-4 text-gray-500" /><span className="text-sm font-medium text-gray-900 dark:text-white">{format(new Date(detailTaskData.dueDate), 'dd/MM/yyyy')}</span></div>
+                  <div className="flex items-center gap-1"><Calendar className="w-4 h-4 text-gray-500" /><span className="text-sm font-medium text-gray-900 dark:text-white">{detailTaskData.dueDate ? format(parseLocalDate(detailTaskData.dueDate), 'dd/MM/yyyy') : '—'}</span></div>
                 </div>
               </div>
 
@@ -364,7 +361,7 @@ export function Tasks() {
                             {(sub.startTime || sub.endTime) && (
                                <div className="text-xs text-gray-500 mt-1.5 font-medium flex items-center gap-1">
                                   <Clock className="w-3 h-3" />
-                                  {sub.dueDate ? format(new Date(sub.dueDate), 'dd/MM/yyyy') : ''} 
+                                  {sub.dueDate ? format(parseLocalDate(sub.dueDate), 'dd/MM/yyyy') : ''}
                                   {(sub.startTime || sub.endTime) ? ` • ${sub.startTime || '00:00'} - ${sub.endTime || '23:59'}` : ''}
                                </div>
                             )}
@@ -406,6 +403,7 @@ export function Tasks() {
             </div>
             
             <form onSubmit={handleSubmit} className="p-5 space-y-5">
+              <DataFeedback mutationError={mutationError} />
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Tiêu đề *</label>
                 <input type="text" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} className="w-full px-3 py-2.5 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-indigo-500 bg-gray-50 dark:bg-gray-800" required placeholder="Nhập tiêu đề công việc..." />
@@ -522,7 +520,7 @@ export function Tasks() {
 
               <div className="pt-4 mt-4 border-t dark:border-gray-700 flex gap-3 sticky bottom-0 bg-white dark:bg-gray-800 py-2">
                 <button type="button" onClick={closeModal} className="flex-1 py-3 border dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-xl font-bold hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">Hủy</button>
-                <button type="submit" className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl font-bold transition-colors shadow-md">{editingTaskId ? 'Cập nhật công việc' : 'Tạo công việc mới'}</button>
+                <button type="submit" disabled={isSaving} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl font-bold transition-colors shadow-md disabled:opacity-50">{editingTaskId ? 'Cập nhật công việc' : 'Tạo công việc mới'}</button>
               </div>
             </form>
           </div>

@@ -2,10 +2,12 @@ import { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData';
 import { Journal, Habit, Activity } from '../types';
-import { Plus, Trash2, X, Calendar, Edit2, LayoutGrid, List, Moon, Scale, Heart, Sparkles, Activity as ActivityIcon } from 'lucide-react';
-import { format, subDays, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, parseISO, isWithinInterval, startOfWeek, endOfWeek, startOfYear, endOfYear } from 'date-fns';
+import { Plus, Trash2, X, Edit2, Moon, Scale, Heart, Sparkles } from 'lucide-react';
+import { format, subDays, startOfMonth, endOfMonth, isSameMonth, parseISO, isWithinInterval, startOfWeek, endOfWeek, startOfYear, endOfYear } from 'date-fns';
 import { vi } from 'date-fns/locale';
-import { XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, AreaChart, Area, BarChart, Bar, ComposedChart } from 'recharts';
+import { XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Area, Bar, ComposedChart } from 'recharts';
+import { getLocalDateString, parseLocalDate, todayDate } from '../utils/date';
+import { DataFeedback } from '../components/DataFeedback';
 
 const moodEmojis = ['😢', '😟', '😐', '😊', '😄'];
 const moodLabels = ['Rất buồn', 'Buồn', 'Bình thường', 'Vui', 'Rất vui'];
@@ -13,16 +15,15 @@ const moodColors = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4'];
 
 export function JournalPage() {
   const { user } = useApp();
-  const { data: journal = [], isLoading: loadJ, addRecord: addJ, updateRecord: updateJ, deleteRecord: deleteJ } = useTableData<Journal>('journal', 'date', 365);
-  const { data: habits = [], isLoading: loadH, updateRecord: updateH } = useTableData<Habit>('habits');
-  const { data: activities = [], isLoading: loadA, updateRecord: updateAct } = useTableData<Activity>('activities');
+  const { data: journal = [], isLoading: loadJ, addRecord: addJ, updateRecord: updateJ, deleteRecord: deleteJ, error: journalError, mutationError, refetch: retryJournal, isSaving } = useTableData<Journal>('journal', 'date', 365);
+  const { data: habits = [], isLoading: loadH, updateRecord: updateH, error: habitError, mutationError: habitMutationError, refetch: retryHabits } = useTableData<Habit>('habits');
+  const { data: activities = [], isLoading: loadA, updateRecord: updateAct, error: activityError, mutationError: activityMutationError, refetch: retryActivities } = useTableData<Activity>('activities');
   
   const isLoading = loadJ || loadH || loadA;
 
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'list' | 'grid' | 'calendar'>('list');
-  const [calendarMonth] = useState(new Date());
+
   
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'week' | 'month' | 'year' | 'custom'>('all');
@@ -30,7 +31,7 @@ export function JournalPage() {
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
 
   const [form, setForm] = useState({
-    date: new Date().toISOString().split('T')[0],
+    date: getLocalDateString(),
     content: '', mood: 3, weight: undefined as number | undefined, sleepHours: undefined as number | undefined,
   });
 
@@ -59,19 +60,19 @@ export function JournalPage() {
   const filteredEntries = useMemo(() => {
     let entries = [...journal];
     if (searchQuery) entries = entries.filter(e => e.content.toLowerCase().includes(searchQuery.toLowerCase()) || format(parseISO(e.date), 'EEEE dd/MM/yyyy', { locale: vi }).toLowerCase().includes(searchQuery.toLowerCase()));
-    const today = new Date();
+    const today = todayDate();
     if (dateFilter === 'today') { const ts = format(today, 'yyyy-MM-dd'); entries = entries.filter(e => e.date === ts); } 
     else if (dateFilter === 'week') { const start = startOfWeek(today, { weekStartsOn: 1 }); const end = endOfWeek(today, { weekStartsOn: 1 }); entries = entries.filter(e => isWithinInterval(parseISO(e.date), { start, end })); } 
     else if (dateFilter === 'month') { const start = startOfMonth(today); const end = endOfMonth(today); entries = entries.filter(e => isWithinInterval(parseISO(e.date), { start, end })); } 
     else if (dateFilter === 'year') { const start = startOfYear(today); const end = endOfYear(today); entries = entries.filter(e => isWithinInterval(parseISO(e.date), { start, end })); } 
     if (moodFilter !== null) entries = entries.filter(e => e.mood === moodFilter);
-    entries.sort((a, b) => { const diff = new Date(b.date).getTime() - new Date(a.date).getTime(); return sortOrder === 'desc' ? diff : -diff; });
+    entries.sort((a, b) => { const diff = parseLocalDate(b.date).getTime() - parseLocalDate(a.date).getTime(); return sortOrder === 'desc' ? diff : -diff; });
     return entries;
   }, [journal, searchQuery, dateFilter, moodFilter, sortOrder]);
 
   const chartData = useMemo(() => {
     return Array.from({ length: 30 }, (_, i) => {
-      const d = subDays(new Date(), 29 - i);
+      const d = subDays(todayDate(), 29 - i);
       const dateStr = format(d, 'yyyy-MM-dd');
       const entry = journal.find(j => j.date === dateStr);
       return { date: format(d, 'dd'), mood: entry?.mood || 0, sleep: entry?.sleepHours || 0 };
@@ -79,15 +80,15 @@ export function JournalPage() {
   }, [journal]);
 
   const stats = useMemo(() => {
-    const thisMonth = journal.filter(j => isSameMonth(parseISO(j.date), new Date()));
+    const thisMonth = journal.filter(j => isSameMonth(parseISO(j.date), todayDate()));
     const avgMood = thisMonth.length > 0 ? (thisMonth.reduce((sum, j) => sum + j.mood, 0) / thisMonth.length).toFixed(1) : '0';
     const entriesWithSleep = thisMonth.filter(j => j.sleepHours);
     const avgSleep = entriesWithSleep.length > 0 ? (entriesWithSleep.reduce((sum, j) => sum + (j.sleepHours || 0), 0) / entriesWithSleep.length).toFixed(1) : '0';
-    const entriesWithWeight = journal.filter(j => j.weight).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    const entriesWithWeight = journal.filter(j => j.weight).sort((a, b) => parseLocalDate(b.date).getTime() - parseLocalDate(a.date).getTime());
     const latestWeight = entriesWithWeight[0]?.weight;
     
     let streak = 0;
-    const today = new Date();
+    const today = todayDate();
     for (let i = 0; i < 365; i++) {
       if (journal.some(j => j.date === format(subDays(today, i), 'yyyy-MM-dd'))) streak++; else if (i > 0) break;
     }
@@ -121,20 +122,20 @@ export function JournalPage() {
     setShowModal(false);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const journalData = { date: form.date, content: form.content, mood: form.mood, weight: form.weight, sleepHours: form.sleepHours };
-    if (editId) updateJ({ id: editId, data: journalData });
-    else addJ({ ...journalData, userId: user?.id });
-    resetForm(); setShowModal(false); // Submit thành công thì tắt Modal mà không cần hỏi
+    const saved = editId ? await updateJ({ id: editId, data: journalData }) : await addJ({ ...journalData, userId: user?.id });
+    if (saved) { resetForm(); setShowModal(false); }
   };
 
-  const resetForm = () => { setForm({ date: new Date().toISOString().split('T')[0], content: '', mood: 3, weight: undefined, sleepHours: undefined }); setEditId(null); };
+  const resetForm = () => { setForm({ date: getLocalDateString(), content: '', mood: 3, weight: undefined, sleepHours: undefined }); setEditId(null); };
 
   if (isLoading) return <div className="p-6 flex justify-center"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div>;
 
   return (
     <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto">
+      <DataFeedback error={journalError || habitError || activityError} mutationError={mutationError || habitMutationError || activityMutationError} onRetry={() => { if (journalError) retryJournal(); if (habitError) retryHabits(); if (activityError) retryActivities(); }} />
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
@@ -146,6 +147,7 @@ export function JournalPage() {
         </div>
       </div>
 
+      <div className="flex flex-wrap gap-2 text-sm"><input aria-label="Tìm nhật ký" placeholder="Tìm nhật ký..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className="border rounded p-2 dark:bg-gray-700 dark:text-white" /><select aria-label="Khoảng ngày" value={dateFilter} onChange={e => setDateFilter(e.target.value as typeof dateFilter)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="all">Tất cả ngày</option><option value="today">Hôm nay</option><option value="week">Tuần này</option><option value="month">Tháng này</option><option value="year">Năm này</option></select><select aria-label="Tâm trạng" value={moodFilter ?? ''} onChange={e => setMoodFilter(e.target.value ? Number(e.target.value) : null)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="">Tất cả tâm trạng</option>{moodLabels.map((label, index) => <option key={label} value={index + 1}>{label}</option>)}</select><button onClick={() => setSortOrder(sortOrder === 'desc' ? 'asc' : 'desc')} className="border rounded px-3">{sortOrder === 'desc' ? 'Mới nhất' : 'Cũ nhất'}</button></div>
       {/* Stats Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
         <div className="bg-white dark:bg-gray-800 rounded-xl p-4 border dark:border-gray-700 shadow-sm"><div className="text-xs text-gray-500 font-medium">Tổng bài</div><div className="text-2xl font-bold dark:text-white mt-1">{stats.total}</div></div>
@@ -176,7 +178,7 @@ export function JournalPage() {
       <div className="space-y-4">
         {filteredEntries.length === 0 ? (
            <div className="text-center py-12 bg-white dark:bg-gray-800 rounded-xl border dark:border-gray-700">
-             <p className="text-gray-500 dark:text-gray-400">Bạn chưa viết dòng nhật ký nào. Hãy bắt đầu ngay nhé!</p>
+             <p className="text-gray-500 dark:text-gray-400">{journalError ? 'Không thể hiển thị nhật ký. Vui lòng thử lại.' : 'Bạn chưa viết dòng nhật ký nào. Hãy bắt đầu ngay nhé!'}</p>
            </div>
         ) : (
           filteredEntries.map(entry => {
@@ -233,11 +235,12 @@ export function JournalPage() {
             <div className="flex-1 p-5 lg:p-6 border-b lg:border-b-0 lg:border-r dark:border-gray-700 overflow-y-auto">
               <div className="flex justify-between items-center mb-5">
                 <h2 className="text-xl font-bold dark:text-white flex items-center gap-2">
-                  {editId ? 'Sửa nhật ký' : 'Viết nhật ký'} <span className="text-sm font-medium text-gray-500 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded-full">({format(new Date(form.date), 'dd/MM/yyyy')})</span>
+                  {editId ? 'Sửa nhật ký' : 'Viết nhật ký'} <span className="text-sm font-medium text-gray-500 bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded-full">({format(parseLocalDate(form.date), 'dd/MM/yyyy')})</span>
                 </h2>
                 <button onClick={handleCloseModal} className="lg:hidden p-1.5 bg-gray-100 dark:bg-gray-700 rounded-full hover:bg-gray-200 transition-colors"><X className="w-5 h-5 dark:text-white"/></button>
               </div>
               <form id="journal-form" onSubmit={handleSubmit} className="space-y-5">
+                <DataFeedback mutationError={mutationError} />
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Ngày viết</label>
                   <input type="date" value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} className="w-full p-2.5 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-indigo-500" required />
@@ -273,7 +276,7 @@ export function JournalPage() {
             {/* Phân nửa phải: Checkbox Thói quen & Hoạt động trực tiếp */}
             <div className="w-full lg:w-[340px] bg-gray-50 dark:bg-gray-900/50 p-5 lg:p-6 flex flex-col overflow-y-auto">
               <div className="flex justify-between items-center mb-5">
-                <h3 className="font-bold text-gray-900 dark:text-white flex items-center gap-2"><Sparkles className="w-5 h-5 text-amber-500" /> Tracking {format(new Date(form.date), 'dd/MM')}</h3>
+                <h3 className="font-bold text-gray-900 dark:text-white flex items-center gap-2"><Sparkles className="w-5 h-5 text-amber-500" /> Tracking {format(parseLocalDate(form.date), 'dd/MM')}</h3>
                 <button onClick={handleCloseModal} className="hidden lg:block p-1.5 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 rounded-full transition-colors"><X className="w-4 h-4 dark:text-white"/></button>
               </div>
 
@@ -291,7 +294,7 @@ export function JournalPage() {
                         </label>
                       );
                     })}
-                    {habits.length === 0 && <p className="text-xs text-gray-400 italic">Chưa có thói quen nào được tạo.</p>}
+                    {habits.length === 0 && !habitError && <p className="text-xs text-gray-400 italic">Chưa có thói quen nào được tạo.</p>}
                   </div>
                 </div>
 
@@ -314,14 +317,14 @@ export function JournalPage() {
                         </div>
                       );
                     })}
-                    {activities.length === 0 && <p className="text-xs text-gray-400 italic">Chưa có hoạt động nào được tạo.</p>}
+                    {activities.length === 0 && !activityError && <p className="text-xs text-gray-400 italic">Chưa có hoạt động nào được tạo.</p>}
                   </div>
                 </div>
               </div>
 
               {/* Submit Button */}
               <div className="pt-5 mt-auto border-t dark:border-gray-700">
-                <button type="submit" form="journal-form" className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-md shadow-indigo-500/25 transition-colors">
+                <button type="submit" form="journal-form" disabled={isSaving} className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-md shadow-indigo-500/25 transition-colors disabled:opacity-50">
                   Lưu & Đóng Nhật ký
                 </button>
                 <p className="text-[10.px] text-center text-gray-400 mt-2.5 italic">* Tick thói quen ở cột này sẽ tự động lưu liền vào bảng phát triển bản thân</p>

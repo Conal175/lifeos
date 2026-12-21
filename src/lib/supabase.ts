@@ -1,4 +1,6 @@
 import { createClient, SupabaseClient, Session, User as SupabaseUser } from '@supabase/supabase-js';
+import { calendarDate, getDaysAgo } from '../utils/date';
+import type { BackupFile, BackupImportResult } from '../utils/backup';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
@@ -62,7 +64,9 @@ function toDbFormat(tableName: string, data: any) {
     createdAt: 'created_at', updatedAt: 'updated_at', completedAt: 'completed_at',
     completedDates: 'completed_dates', sleepHours: 'sleep_hours',
     completedHabits: 'completed_habits', estimatedHours: 'estimated_hours',
-    currentPrice: 'current_price',
+    currentPrice: 'current_price', transferDirection: 'transfer_direction',
+    savingsMovementId: 'savings_movement_id', debtPaymentId: 'debt_payment_id',
+    goalId: 'goal_id', debtId: 'debt_id', paidAmount: 'paid_amount',
   };
 
   for (const [frontKey, dbKey] of Object.entries(mappings)) {
@@ -82,9 +86,6 @@ function toDbFormat(tableName: string, data: any) {
     if (dbData.attachments !== undefined) { dbData.images = dbData.attachments; delete dbData.attachments; }
     if (dbData.locked !== undefined) { dbData.is_private = dbData.locked; delete dbData.locked; }
   }
-  if (tableName === 'tasks' && dbData.assignee !== undefined) {
-    delete dbData.assignee; 
-  }
   if (tableName === 'events') {
     if (dbData.start_date) {
       const parts = dbData.start_date.split('T');
@@ -94,13 +95,11 @@ function toDbFormat(tableName: string, data: any) {
     }
     if (dbData.end_date) {
       const parts = dbData.end_date.split('T');
+      dbData.end_date = parts[0];
       if (parts[1]) dbData.end_time = parts[1];
-      delete dbData.end_date;
     }
     if (dbData.isTask !== undefined) delete dbData.isTask;
   }
-
-  // ĐÃ XÓA DÒNG CODE GÂY LỖI GHI ĐÈ SUBTASKS THÀNH MẢNG RỖNG TẠI ĐÂY
 
   return dbData;
 }
@@ -114,7 +113,9 @@ function fromDbFormat(tableName: string, dbData: any) {
     created_at: 'createdAt', updated_at: 'updatedAt', completed_at: 'completedAt',
     completed_dates: 'completedDates', sleep_hours: 'sleepHours',
     completed_habits: 'completedHabits', estimated_hours: 'estimatedHours',
-    current_price: 'currentPrice',
+    current_price: 'currentPrice', transfer_direction: 'transferDirection',
+    savings_movement_id: 'savingsMovementId', debt_payment_id: 'debtPaymentId',
+    goal_id: 'goalId', debt_id: 'debtId', paid_amount: 'paidAmount',
   };
 
   for (const [dbKey, frontKey] of Object.entries(mappings)) {
@@ -135,84 +136,130 @@ function fromDbFormat(tableName: string, dbData: any) {
     if (obj.is_private !== undefined) { obj.locked = obj.is_private; delete obj.is_private; }
   }
   if (tableName === 'events' && obj.date) {
+    const endDate = obj.endDate || obj.date;
     obj.startDate = obj.start_time ? `${obj.date}T${obj.start_time}` : obj.date;
-    obj.endDate = obj.end_time ? `${obj.date}T${obj.end_time}` : obj.date;
+    obj.endDate = obj.end_time ? `${endDate}T${obj.end_time}` : endDate;
   }
 
-  // ÉP KIỂU SỐ CHỐNG LỖI CỘNG TIỀN QUỸ TIẾT KIỆM
-  const numberFields = ['amount', 'limit', 'spent', 'quantity', 'avgPrice', 'currentPrice', 'target', 'current', 'estimatedHours', 'weight', 'sleepHours', 'targetPerDay'];
+  const numberFields = ['amount', 'limit', 'spent', 'quantity', 'avgPrice', 'currentPrice', 'target', 'current', 'estimatedHours', 'weight', 'sleepHours', 'targetPerDay', 'paidAmount'];
   for (const field of numberFields) {
     if (obj[field] !== undefined && obj[field] !== null) {
       obj[field] = Number(obj[field]);
     }
   }
 
-  // BỌC THÉP MẢNG KHI TẢI VỀ
-  if (tableName === 'tasks') obj.subtasks = obj.subtasks || [];
+  if (tableName === 'tasks') {
+    obj.subtasks = obj.subtasks || [];
+    obj.status = obj.status || 'todo';
+    obj.priority = obj.priority || 'medium';
+    obj.dueDate = obj.dueDate || '';
+    obj.description = obj.description || '';
+  }
   if (tableName === 'transactions') obj.tags = obj.tags || [];
   if (tableName === 'habits') obj.completedDates = obj.completedDates || [];
   if (tableName === 'activities') obj.logs = obj.logs || [];
+  if (tableName === 'goals') obj.milestones = obj.milestones || [];
+  if (tableName === 'notes') obj.content = obj.content || '';
   if (tableName === 'journal') {
     obj.completedHabits = obj.completedHabits || [];
     obj.attachments = obj.attachments || [];
+    obj.content = obj.content || '';
   }
+  if (tableName === 'savings_goals') obj.current = obj.current || 0;
+  if (tableName === 'debts' && obj.paidAmount === undefined) obj.paidAmount = obj.completed ? obj.amount : 0;
 
   return obj;
 }
 
 export async function fetchUserData<T>(tableName: string, userId: string, dateColumn?: string, daysLimit: number = 30): Promise<T[]> {
+  if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
   let query = supabase.from(tableName).select('*').eq('user_id', userId);
 
-  let dbDateColumn = dateColumn;
-  if (dateColumn === 'startDate') dbDateColumn = 'start_date';
-  if (dateColumn === 'dueDate') dbDateColumn = 'due_date';
-  if (dateColumn === 'createdAt') dbDateColumn = 'created_at';
-
+  const columnMap: Record<string, string> = { startDate: tableName === 'events' ? 'date' : 'start_date', endDate: 'end_date', dueDate: 'due_date', createdAt: 'created_at' };
+  const dbDateColumn = dateColumn ? columnMap[dateColumn] || dateColumn : undefined;
   if (dbDateColumn) {
-    const pastDate = new Date();
-    pastDate.setDate(pastDate.getDate() - daysLimit);
-    const dateString = pastDate.toISOString().split('T')[0];
+    const dateString = calendarDate(getDaysAgo(daysLimit));
     query = query.gte(dbDateColumn, dateString);
   }
 
   const { data, error } = await query;
-  if (error) {
-    console.error(`❌ Lỗi tải bảng ${tableName}:`, error);
-    return [];
-  }
-
-  return data.map((item: any) => fromDbFormat(tableName, item)) as T[];
+  if (error) throw error;
+  return (data || []).map((item: any) => fromDbFormat(tableName, item)) as T[];
 }
 
 export async function insertData(tableName: string, data: any) {
+  if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
   const dbData = toDbFormat(tableName, data);
-  const { error } = await supabase.from(tableName).insert(dbData);
-  if (error) throw error; 
+  const { data: saved, error } = await supabase.from(tableName).insert(dbData).select('id').maybeSingle();
+  if (error) throw error;
+  if (!saved) throw new Error('Không thể xác nhận dữ liệu đã được lưu. Vui lòng thử lại.');
 }
 
 export async function updateData(tableName: string, id: string, data: any) {
+  if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
   const dbData = toDbFormat(tableName, data);
-  const { error } = await supabase.from(tableName).update(dbData).eq('id', id);
-  if (error) throw error; 
+  const { data: saved, error } = await supabase.from(tableName).update(dbData).eq('id', id).select('id').maybeSingle();
+  if (error) throw error;
+  if (!saved) throw new Error('Không tìm thấy dữ liệu để cập nhật. Vui lòng tải lại và thử lại.');
 }
 
 export async function deleteData(table: string, id: string): Promise<boolean> {
-  if (!isSupabaseConfigured()) return false;
-  const { error } = await supabase.from(table).delete().eq('id', id);
-  if (error) throw error; 
+  if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
+  const { data: removed, error } = await supabase.from(table).delete().eq('id', id).select('id').maybeSingle();
+  if (error) throw error;
+  if (!removed) throw new Error('Không tìm thấy dữ liệu để xóa. Vui lòng tải lại và thử lại.');
   return true;
 }
 
+async function financeRpc(name: string, args: Record<string, unknown>) {
+  if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
+  const { error } = await supabase.rpc(name, args);
+  if (error) throw error;
+}
+
+export const applySavingsMovement = (goalId: string, amount: number, direction: 'deposit' | 'withdraw', createTransaction: boolean, date: string, requestId: string) =>
+  financeRpc('apply_savings_movement', { p_goal_id: goalId, p_amount: amount, p_direction: direction, p_create_transaction: createTransaction, p_date: date, p_request_id: requestId });
+
+export const recordDebtPayment = (debtId: string, amount: number, createTransaction: boolean, date: string, requestId: string) =>
+  financeRpc('record_debt_payment', { p_debt_id: debtId, p_amount: amount, p_create_transaction: createTransaction, p_date: date, p_request_id: requestId });
+
+export const undoDebtPayment = (debtId: string) => financeRpc('undo_debt_payment', { p_debt_id: debtId });
+export const deleteDebtRecord = (debtId: string) => financeRpc('delete_debt_record', { p_debt_id: debtId });
+export const deleteSavingsGoalRecord = (goalId: string) => financeRpc('delete_savings_goal', { p_goal_id: goalId });
+
 export async function fetchUserProfile(userId: string) {
-  if (!isSupabaseConfigured()) return null;
+  if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
   const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).single();
-  if (error) return null;
+  if (error && error.code !== 'PGRST116') throw error;
   return data;
 }
 
 export async function updateUserProfile(userId: string, profile: Record<string, unknown>) {
-  if (!isSupabaseConfigured()) return null;
+  if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
   const { data, error } = await supabase.from('profiles').upsert({ id: userId, ...profile }).select().single();
-  if (error) return null;
+  if (error) throw error;
   return data;
+}
+
+function backupError(error: { code?: string; message?: string }) {
+  if (error.code === '42501') return new Error('Bạn cần đăng nhập hoặc không có quyền sao lưu dữ liệu của tài khoản này.');
+  if (error.code === 'PGRST202' || error.code === '42883') return new Error('Cơ sở dữ liệu chưa có tính năng sao lưu. Vui lòng áp dụng migration đợt 2 cho Supabase rồi thử lại.');
+  if (error.code === '23503') return new Error('Dữ liệu liên kết không tồn tại hoặc không thuộc tài khoản hiện tại. Không có thay đổi nào được nhập.');
+  return error;
+}
+
+export async function exportCloudBackup(): Promise<BackupFile> {
+  if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
+  const { data, error } = await supabase.rpc('lifeos_export_backup');
+  if (error) throw backupError(error);
+  if (!data || data.app !== 'lifeos' || data.version !== 1 || !data.data || typeof data.data !== 'object') throw new Error('Không thể xác nhận bản sao lưu từ Supabase. Vui lòng thử lại.');
+  return data as BackupFile;
+}
+
+export async function importCloudBackup(backup: BackupFile, restoreProfile = false): Promise<BackupImportResult> {
+  if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
+  const { data, error } = await supabase.rpc('lifeos_import_backup', { p_backup: backup, p_restore_profile: restoreProfile });
+  if (error) throw backupError(error);
+  if (!data || typeof data.totalInserted !== 'number' || typeof data.totalSkipped !== 'number' || !data.inserted || !data.skipped) throw new Error('Không thể xác nhận kết quả nhập dữ liệu. Vui lòng thử lại.');
+  return data as BackupImportResult;
 }

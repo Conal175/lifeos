@@ -25,10 +25,11 @@ Life OS hỗ trợ 2 chế độ lưu trữ:
 
 1. Trong Supabase Dashboard, vào **SQL Editor**
 2. Click **"New Query"**
-3. Copy toàn bộ nội dung từ file `supabase-schema.sql`
-4. Paste vào SQL Editor
-5. Click **"Run"** (hoặc Ctrl+Enter)
-6. Đợi đến khi thấy thông báo "Success"
+3. Copy toàn bộ nội dung từ file `supabase-schema.sql` và chạy trong SQL Editor nếu đây là database mới.
+4. Chạy tiếp `supabase/migrations/20261221000000_phase1_reliability.sql` để tạo lịch sử quỹ/nợ và các hàm giao dịch nguyên tử. Nếu database đã tồn tại, chỉ cần chạy các migration còn thiếu; có thể chạy lại an toàn.
+5. Chạy `supabase/migrations/20261221010000_phase2_backup.sql` sau migration đợt 1 để bật xuất/nhập JSON trên Supabase.
+6. Click **"Run"** (hoặc Ctrl+Enter) cho từng file và đợi "Success".
+7. Không chạy migration trực tiếp trên dữ liệu thật trước khi có bản sao lưu; nên kiểm tra trên project thử trước.
 
 ### Bước 3: Lấy API Keys
 
@@ -53,6 +54,14 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here
 ```bash
 npm run dev
 ```
+
+## 🌐 Triển khai Vercel
+
+- Framework: **Vite**; lệnh build: `npm run build`; thư mục output: `dist`.
+- Thiết lập `VITE_SUPABASE_URL` và `VITE_SUPABASE_ANON_KEY` trong Vercel cho môi trường production/preview. Chỉ dùng anon/public key; không dùng service-role key trong frontend.
+- `vercel.json` đã cấu hình fallback cho các route SPA và header bảo mật cơ bản. Favicon và metadata được build cùng ứng dụng.
+- Nếu bật xác nhận email, giữ Site URL/Redirect URL của Supabase trùng với domain production đã cấu hình. Không cần thay đổi cấu hình auth khi tiếp tục dùng domain hiện tại.
+- Migration đợt 1 và đợt 2 không được tự động chạy khi deploy frontend. Hãy kiểm tra và áp dụng riêng theo quy trình đã được phê duyệt trước khi dùng lịch sử quỹ/nợ hoặc xuất/nhập JSON.
 
 ## ✅ Kiểm tra
 
@@ -86,7 +95,10 @@ Sau khi thiết lập Supabase:
 **A:** Không. Ứng dụng tự động chọn chế độ dựa trên việc có cấu hình Supabase hay không.
 
 ### Q: Dữ liệu cũ từ LocalStorage có được chuyển sang Supabase không?
-**A:** Không tự động. Bạn cần xuất dữ liệu (Export) rồi nhập lại (Import) sau khi cấu hình Supabase.
+**A:** Không tự động. Sau khi cấu hình Supabase và chạy migration đợt 2, dùng **Cài đặt → Dữ liệu → Nhập dữ liệu** để chọn tệp JSON cũ (`app_*`) hoặc tệp JSON Life OS mới. Xem trước, rồi xác nhận. Các bản ghi có cùng ID trong tài khoản hiện tại được bỏ qua; ID đã thuộc tài khoản khác bị từ chối để bảo vệ dữ liệu. Danh sách tài khoản toàn cục (`app_users`), email và mật khẩu không được nhập.
+
+### Q: Sao lưu và khôi phục trên Supabase hoạt động thế nào?
+**A:** **Cài đặt → Dữ liệu → Xuất dữ liệu (JSON)** tải toàn bộ dữ liệu của tài khoản hiện tại, không giới hạn 30 ngày, gồm lịch sử quỹ/nợ và hồ sơ/cài đặt (không gồm email, mật khẩu hoặc danh sách tài khoản). **Nhập dữ liệu** kiểm tra tệp tối đa 10 MB/20.000 bản ghi, hiển thị số lượng và chỉ thêm bản ghi mới sau khi bạn xác nhận. Nhập lặp lại không tạo bản sao; mọi thay đổi được rollback nếu có lỗi. Hồ sơ/cài đặt chỉ được khôi phục khi bạn chọn ô tương ứng. Đường dẫn đính kèm/âm thanh được lưu trong JSON nhưng tệp gốc không được tải kèm. Đây là tệp JSON thủ công, không tự động sao lưu lên Google Drive.
 
 ### Q: Email xác nhận không nhận được?
 **A:** Kiểm tra thư mục Spam. Hoặc vào Supabase Dashboard > Authentication > Users để xác nhận thủ công.

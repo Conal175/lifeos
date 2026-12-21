@@ -19,15 +19,21 @@ export interface User {
   hasSeenDemo?: boolean; // Flag to track if user has seen demo data
 }
 
+export type TransactionType = 'income' | 'expense' | 'transfer';
+export type TransferDirection = 'deposit' | 'withdraw' | 'debt_payment' | 'debt_collection';
+
 export interface Transaction {
   id: string;
   userId: string;
-  type: 'income' | 'expense';
+  type: TransactionType;
   amount: number;
   category: string;
   description: string;
   tags: string[];
   date: string;
+  transferDirection?: TransferDirection | null;
+  savingsMovementId?: string | null;
+  debtPaymentId?: string | null;
 }
 
 export interface Budget {
@@ -50,6 +56,26 @@ export interface Debt {
   description: string;
   dueDate: string;
   completed: boolean;
+  paidAmount?: number;
+}
+
+export interface DebtPayment {
+  id: string;
+  userId: string;
+  debtId: string;
+  amount: number;
+  date: string;
+  createdAt: string;
+}
+
+export interface SavingsMovement {
+  id: string;
+  userId: string;
+  goalId: string;
+  direction: 'deposit' | 'withdraw';
+  amount: number;
+  date: string;
+  createdAt: string;
 }
 
 export interface Investment {
@@ -84,7 +110,7 @@ export interface Task {
   subtasks: Subtask[];
   dueDate: string;
   createdAt: string;
-  completedAt?: string;
+  completedAt?: string | null;
   category: string;
   assignee?: string;
   estimatedHours?: number;
@@ -113,7 +139,7 @@ export interface Event {
   startDate: string;
   endDate: string;
   color: string;
-  recurring?: 'daily' | 'weekly' | 'monthly';
+  recurring?: string | null;
   isTask?: boolean;
   taskId?: string;
 }

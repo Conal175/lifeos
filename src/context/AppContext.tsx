@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, ReactNode, useRef } from 'react';
+import { createContext, useContext, useState, useEffect, ReactNode, useRef, useCallback } from 'react';
 import { User } from '../types';
 import { supabase, onAuthStateChange, signOut as supabaseSignOut, fetchUserProfile, updateUserProfile, SupabaseUser } from '../lib/supabase';
 
@@ -6,8 +6,11 @@ interface AppContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  profileError: unknown;
+  preferenceError: unknown;
+  retryProfile: () => Promise<void>;
   logout: () => void;
-  updateUser: (user: Partial<User>) => void;
+  updateUser: (user: Partial<User>) => Promise<boolean>;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
   language: 'vi' | 'en' | 'zh';
@@ -25,27 +28,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [language, setLanguageState] = useState<'vi' | 'en' | 'zh'>('vi');
-  
-  // Dùng useRef để chống gọi API nhiều lần lặp lại
+  const [profileError, setProfileError] = useState<unknown>(null);
+  const [preferenceError, setPreferenceError] = useState<unknown>(null);
+  const mounted = useRef(true);
   const fetchedUserId = useRef<string | null>(null);
+  const sessionUserRef = useRef<SupabaseUser | null>(null);
+  const profileRequest = useRef<{ id: string; promise: Promise<void> } | null>(null);
 
-  useEffect(() => {
-    let isMounted = true;
-
-    // Hàm chuyên dụng tải Profile người dùng
-    const loadProfile = async (sessionUser: SupabaseUser) => {
-      // Nếu đã tải dữ liệu của user này rồi thì bỏ qua để chống chớp giật màn hình
-      if (fetchedUserId.current === sessionUser.id) {
-         if (isLoading && isMounted) setIsLoading(false);
-         return;
-      }
-      
-      setIsLoading(true);
-      fetchedUserId.current = sessionUser.id;
-
+  const loadProfile = useCallback((sessionUser: SupabaseUser, force = false): Promise<void> => {
+    sessionUserRef.current = sessionUser;
+    if (profileRequest.current?.id === sessionUser.id) return profileRequest.current.promise;
+    if (!force && fetchedUserId.current === sessionUser.id) { setIsLoading(false); return Promise.resolve(); }
+    setIsLoading(true); setProfileError(null);
+    const request = (async () => {
       try {
         const profile = await fetchUserProfile(sessionUser.id);
-        if (isMounted) {
+        if (mounted.current && sessionUserRef.current?.id === sessionUser.id) {
           const loadedUser: User = {
             id: sessionUser.id,
             email: sessionUser.email || '',
@@ -54,78 +52,72 @@ export function AppProvider({ children }: { children: ReactNode }) {
             notifications: profile?.notifications || { email: true, push: true, reminders: true },
             settings: profile?.settings || { theme: 'light', language: 'vi', currency: 'VND', fiscalYearStart: 1 },
           };
-          setUser(loadedUser);
-          setTheme(loadedUser.settings.theme);
-          setLanguageState(loadedUser.settings.language);
+          setUser(loadedUser); setTheme(loadedUser.settings.theme); setLanguageState(loadedUser.settings.language);
+          fetchedUserId.current = sessionUser.id;
         }
       } catch (error) {
-        console.error('Lỗi tải Profile:', error);
+        if (mounted.current && sessionUserRef.current?.id === sessionUser.id) {
+          setProfileError(error);
+          setUser(current => current?.id === sessionUser.id ? current : { id: sessionUser.id, email: sessionUser.email || '', name: sessionUser.user_metadata?.full_name || '', avatar: 0, notifications: { email: true, push: true, reminders: true }, settings: { theme: 'light', language: 'vi', currency: 'VND', fiscalYearStart: 1 } });
+        }
       } finally {
-        if (isMounted) setIsLoading(false);
+        if (mounted.current && sessionUserRef.current?.id === sessionUser.id) setIsLoading(false);
       }
-    };
-
-    // 1. TẢI SESSION TRỰC TIẾP LÚC MỞ WEB
-    supabase.auth.getSession().then(({ data: { session }, error }) => {
-      if (error) {
-        console.error("Lỗi session:", error);
-        if (isMounted) setIsLoading(false);
-        return;
-      }
-      if (session?.user) {
-        loadProfile(session.user);
-      } else {
-        if (isMounted) setIsLoading(false);
-      }
-    });
-
-    // 2. LẮNG NGHE SỰ KIỆN (ĐÃ VÁ LỖI TỰ ĐỘNG VĂNG RA NGOÀI)
-    const { data: { subscription } } = onAuthStateChange((event, session) => {
-      console.log('🔄 Trạng thái Auth:', event); // Hỗ trợ debug trong Console
-
-      if (event === 'SIGNED_OUT') {
-        // CHỈ ĐĂNG XUẤT KHI CÓ LỆNH SIGNED_OUT CHÍNH THỨC TỪ SUPABASE
-        if (isMounted) {
-          setUser(null);
-          fetchedUserId.current = null;
-          setIsLoading(false);
-        }
-      } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') {
-        // Cập nhật lại user nếu session tồn tại (bỏ qua các sự kiện nhiễu)
-        if (session?.user) {
-          loadProfile(session.user);
-        }
-      }
-    });
-
-    return () => {
-      isMounted = false;
-      subscription.unsubscribe();
-    };
+    })();
+    profileRequest.current = { id: sessionUser.id, promise: request };
+    void request.then(() => { if (profileRequest.current?.promise === request) profileRequest.current = null; });
+    return request;
   }, []);
+
+  const retryProfile = useCallback(() => sessionUserRef.current ? loadProfile(sessionUserRef.current, true) : Promise.resolve(), [loadProfile]);
+
+  useEffect(() => {
+    mounted.current = true;
+    supabase.auth.getSession().then(({ data: { session }, error }) => {
+      if (!mounted.current) return;
+      if (error) { setProfileError(error); setIsLoading(false); return; }
+      if (session?.user) loadProfile(session.user);
+      else setIsLoading(false);
+    }).catch(error => { if (mounted.current) { setProfileError(error); setIsLoading(false); } });
+
+    const { data: { subscription } } = onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        if (mounted.current) {
+          sessionUserRef.current = null; fetchedUserId.current = null; profileRequest.current = null;
+          setUser(null); setProfileError(null); setPreferenceError(null); setIsLoading(false);
+        }
+      } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') && session?.user) {
+        loadProfile(session.user);
+      }
+    });
+
+    return () => { mounted.current = false; subscription.unsubscribe(); };
+  }, [loadProfile]);
 
   useEffect(() => { document.documentElement.classList.toggle('dark', theme === 'dark'); }, [theme]);
 
   // ĐÃ VÁ LỖI: Hàm logout cần reset state thủ công để đảm bảo an toàn
-  const logout = async () => { 
-    await supabaseSignOut(); 
-    setUser(null);
-    fetchedUserId.current = null;
+  const logout = async () => {
+    await supabaseSignOut();
+    sessionUserRef.current = null; fetchedUserId.current = null; profileRequest.current = null;
+    setUser(null); setProfileError(null); setPreferenceError(null);
   };
   
-  const toggleTheme = () => { const newTheme = theme === 'light' ? 'dark' : 'light'; setTheme(newTheme); if (user) updateUser({ settings: { ...user.settings, theme: newTheme } }); };
-  const setLanguage = (lang: 'vi' | 'en' | 'zh') => { setLanguageState(lang); if (user) updateUser({ settings: { ...user.settings, language: lang } }); };
-  
-  const updateUser = (userData: Partial<User>) => {
-    if (user) {
-      const updated = deepMergeUser(user, userData); setUser(updated);
-      updateUserProfile(user.id, { full_name: updated.name, avatar: updated.avatar, notifications: updated.notifications, settings: updated.settings });
-      if (updated.settings.theme !== theme) setTheme(updated.settings.theme);
-    }
+  const toggleTheme = () => { const newTheme = theme === 'light' ? 'dark' : 'light'; setPreferenceError(null); setTheme(newTheme); if (user) updateUser({ settings: { ...user.settings, theme: newTheme } }).catch(error => { setTheme(theme); setPreferenceError(error); }); };
+  const setLanguage = (lang: 'vi' | 'en' | 'zh') => { const previous = language; setPreferenceError(null); setLanguageState(lang); if (user) updateUser({ settings: { ...user.settings, language: lang } }).catch(error => { setLanguageState(previous); setPreferenceError(error); }); };
+
+  const updateUser = async (userData: Partial<User>): Promise<boolean> => {
+    if (!user) return false;
+    const updated = deepMergeUser(user, userData);
+    await updateUserProfile(user.id, { full_name: updated.name, avatar: updated.avatar, notifications: updated.notifications, settings: updated.settings });
+    setUser(updated);
+    if (updated.settings.theme !== theme) setTheme(updated.settings.theme);
+    if (updated.settings.language !== language) setLanguageState(updated.settings.language);
+    return true;
   };
 
   return (
-    <AppContext.Provider value={{ user, isAuthenticated: !!user, isLoading, logout, updateUser, theme, toggleTheme, language, setLanguage }}>
+    <AppContext.Provider value={{ user, isAuthenticated: !!user, isLoading, profileError, preferenceError, retryProfile, logout, updateUser, theme, toggleTheme, language, setLanguage }}>
       {children}
     </AppContext.Provider>
   );

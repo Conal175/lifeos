@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData'; // <-- ĐÃ THÊM REACT QUERY
 import { Notification } from '../types';         // <-- ĐÃ THÊM KIỂU DỮ LIỆU
+import { DataFeedback } from './DataFeedback';
 import {
   LayoutDashboard, Wallet, CheckSquare,
   BookOpen, FileBarChart, Settings, Bell,
@@ -56,15 +57,22 @@ const standaloneItems2 = [
 
 export function Layout({ children }: { children: React.ReactNode }) {
   // Chỉ lấy các cài đặt từ AppContext
-  const { user, logout, theme, toggleTheme, language, setLanguage } = useApp();
-  
+  const { user, logout, theme, toggleTheme, language, setLanguage, profileError, preferenceError, retryProfile } = useApp();
+
   // Dùng React Query tự động kéo Thông báo về (Gắn = [] để chống lỗi)
-  const { data: notifications = [] } = useTableData<Notification>('notifications');
+  const { data: notifications = [], error: notificationError, refetch: retryNotifications } = useTableData<Notification>('notifications');
 
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setSidebarOpen(false); setShowNotifications(false); setShowProfile(false); }
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, []);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => {
     const set = new Set<string>();
     navGroups.forEach(g => {
@@ -92,16 +100,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 transition-colors">
       {/* Mobile Header */}
       <div className="lg:hidden flex items-center justify-between p-4 bg-white dark:bg-gray-800 border-b dark:border-gray-700 sticky top-0 z-30">
-        <button onClick={() => setSidebarOpen(true)} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
+        <button onClick={() => setSidebarOpen(true)} aria-label="Mở menu" aria-expanded={sidebarOpen} aria-controls="lifeos-sidebar" className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
           <Menu className="w-6 h-6" />
         </button>
         <h1 className="text-lg font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent">Life OS</h1>
         <div className="flex items-center gap-1">
-          <button onClick={toggleTheme} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
+          <button onClick={toggleTheme} aria-label={theme === 'light' ? 'Bật chế độ tối' : 'Bật chế độ sáng'} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
             {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
           </button>
           <div className="relative">
-            <button onClick={() => setShowNotifications(!showNotifications)} className="p-2 relative hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
+            <button onClick={() => setShowNotifications(!showNotifications)} aria-label="Thông báo" aria-expanded={showNotifications} aria-controls="lifeos-notifications" className="p-2 relative hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
               <Bell className="w-5 h-5" />
               {unreadCount > 0 && (
                 <span className="absolute top-1 right-1 w-4 h-4 bg-red-500 text-white text-xs rounded-full flex items-center justify-center">
@@ -119,14 +127,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Sidebar */}
-      <aside className={`fixed top-0 left-0 h-full w-64 bg-white dark:bg-gray-800 border-r dark:border-gray-700 z-50 transform transition-transform lg:translate-x-0 flex flex-col ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <aside id="lifeos-sidebar" aria-label="Điều hướng Life OS" className={`fixed top-0 left-0 h-full w-64 bg-white dark:bg-gray-800 border-r dark:border-gray-700 z-50 transform transition-transform lg:translate-x-0 flex flex-col ${sidebarOpen ? 'visible translate-x-0' : 'invisible -translate-x-full lg:visible'}`}>
         {/* Logo */}
         <div className="p-4 border-b dark:border-gray-700 flex-shrink-0">
           <div className="flex items-center justify-between">
             <h1 className="text-xl font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent">
               ✨ Life OS
             </h1>
-            <button onClick={() => setSidebarOpen(false)} className="lg:hidden p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
+            <button onClick={() => setSidebarOpen(false)} aria-label="Đóng menu" className="lg:hidden p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -135,7 +143,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         {/* User Profile */}
         <div className="p-3 border-b dark:border-gray-700 flex-shrink-0">
           <div className="relative">
-            <button onClick={() => setShowProfile(!showProfile)} className="flex items-center gap-3 w-full p-2 hover:bg-gray-50 dark:hover:bg-gray-700 rounded-lg transition-colors">
+            <button onClick={() => setShowProfile(!showProfile)} aria-label="Menu hồ sơ" aria-expanded={showProfile} className="flex items-center gap-3 w-full p-2 hover:bg-gray-50 dark:hover:bg-gray-700 rounded-lg transition-colors">
               <div className="w-9 h-9 bg-gradient-to-br from-indigo-100 to-purple-100 dark:from-indigo-900 dark:to-purple-900 rounded-full flex items-center justify-center text-lg">
                 {avatars[user?.avatar || 0]}
               </div>
@@ -178,7 +186,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </div>
 
         {/* Navigation - scrollable area */}
-        <nav className="flex-1 overflow-y-auto p-3">
+        <nav aria-label="Điều hướng chính" className="flex-1 overflow-y-auto p-3">
           <ul className="space-y-1">
             {/* Dashboard */}
             {standaloneItems.map(item => {
@@ -188,6 +196,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <li key={item.path}>
                   <Link
                     to={item.path}
+                    aria-current={isActive ? 'page' : undefined}
                     onClick={() => setSidebarOpen(false)}
                     className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-sm font-medium ${
                       isActive
@@ -216,6 +225,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <li key={group.label}>
                   <button
                     onClick={() => toggleGroup(group.label)}
+                    aria-expanded={isExpanded}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-sm font-medium ${
                       isActive && !isExpanded
                         ? 'bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-400'
@@ -236,6 +246,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                           <li key={child.path}>
                             <Link
                               to={child.path}
+                              aria-current={isChildActive ? 'page' : undefined}
                               onClick={() => setSidebarOpen(false)}
                               className={`flex items-center gap-2.5 px-3 py-2 rounded-lg transition-all text-sm ${
                                 isChildActive
@@ -268,6 +279,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <li key={item.path}>
                   <Link
                     to={item.path}
+                    aria-current={isActive ? 'page' : undefined}
                     onClick={() => setSidebarOpen(false)}
                     className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-sm font-medium ${
                       isActive
@@ -288,6 +300,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <div className="flex-shrink-0 p-3 border-t dark:border-gray-700">
           <Link
             to="/settings"
+            aria-current={location.pathname === '/settings' ? 'page' : undefined}
             onClick={() => setSidebarOpen(false)}
             className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-sm font-medium ${
               location.pathname === '/settings'
@@ -304,12 +317,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
       {/* Desktop Header */}
       <header className="hidden lg:flex items-center justify-end p-4 sticky top-0 bg-gray-50/80 dark:bg-gray-900/80 backdrop-blur-sm z-30">
         <div className="flex items-center gap-3">
-          <button onClick={toggleTheme} className="p-2.5 hover:bg-white dark:hover:bg-gray-800 rounded-xl shadow-sm border border-transparent dark:border-gray-700 transition-all text-gray-600 dark:text-gray-300">
+          <button onClick={toggleTheme} aria-label={theme === 'light' ? 'Bật chế độ tối' : 'Bật chế độ sáng'} className="p-2.5 hover:bg-white dark:hover:bg-gray-800 rounded-xl shadow-sm border border-transparent dark:border-gray-700 transition-all text-gray-600 dark:text-gray-300">
             {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
           </button>
           
           <div className="relative">
-            <button onClick={() => setShowNotifications(!showNotifications)} className="p-2.5 bg-white dark:bg-gray-800 rounded-xl shadow-sm border dark:border-gray-700 text-gray-600 dark:text-gray-300 relative transition-all hover:border-indigo-500">
+            <button onClick={() => setShowNotifications(!showNotifications)} aria-label="Thông báo" aria-expanded={showNotifications} aria-controls="lifeos-notifications" className="p-2.5 bg-white dark:bg-gray-800 rounded-xl shadow-sm border dark:border-gray-700 text-gray-600 dark:text-gray-300 relative transition-all hover:border-indigo-500">
               <Bell className="w-5 h-5" />
               {unreadCount > 0 && (
                 <span className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white text-xs font-bold rounded-full flex items-center justify-center border-2 border-white dark:border-gray-800 shadow-sm">
@@ -325,15 +338,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
       {showNotifications && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setShowNotifications(false)} />
-          <div className="fixed top-16 right-4 w-80 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border dark:border-gray-700 z-50 overflow-hidden">
+          <div id="lifeos-notifications" role="region" aria-label="Thông báo" className="fixed top-16 right-4 w-80 max-w-[calc(100vw-2rem)] bg-white dark:bg-gray-800 rounded-xl shadow-2xl border dark:border-gray-700 z-50 overflow-hidden">
             <div className="p-4 border-b dark:border-gray-700 flex justify-between items-center bg-gradient-to-r from-indigo-50 to-purple-50 dark:from-gray-800 dark:to-gray-800">
               <h3 className="font-semibold text-gray-900 dark:text-white">🔔 Thông báo</h3>
-              <button onClick={() => setShowNotifications(false)} className="p-1 hover:bg-white/50 dark:hover:bg-gray-700 rounded-lg">
+              <button onClick={() => setShowNotifications(false)} aria-label="Đóng thông báo" className="p-1 hover:bg-white/50 dark:hover:bg-gray-700 rounded-lg">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="max-h-96 overflow-y-auto">
-              {notifications.length === 0 ? (
+              <DataFeedback error={notificationError} onRetry={retryNotifications} />
+              {notifications.length === 0 && !notificationError ? (
                 <p className="p-6 text-gray-500 dark:text-gray-400 text-center text-sm">Không có thông báo</p>
               ) : (
                 notifications.slice(0, 10).map(n => (
@@ -358,6 +372,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
       {/* Main Content */}
       <main className="lg:ml-64 min-h-screen pb-20 lg:pb-0">
+        {Boolean(profileError || preferenceError) && <div className="px-4 pt-4 md:px-6"><DataFeedback error={profileError} mutationError={preferenceError} onRetry={retryProfile} /></div>}
         {children}
       </main>
     </div>

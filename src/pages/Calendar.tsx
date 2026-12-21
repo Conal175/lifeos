@@ -2,9 +2,12 @@ import { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData';
 import { Event, Task } from '../types';
-import { Plus, X, ChevronLeft, ChevronRight, CheckCircle, Lightbulb, Clock, Zap, Coffee, Book, Dumbbell, Music, Code, Users, Phone, ShoppingBag, Utensils, Briefcase, Heart, Sparkles, Repeat, ListChecks, Calendar, Trash2, Circle } from 'lucide-react';
-import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isSameDay, startOfWeek, endOfWeek, addMonths, subMonths, addWeeks, subWeeks, addDays, subDays, isToday } from 'date-fns';
+import { Plus, X, ChevronLeft, ChevronRight, CheckCircle, CheckCircle2, Lightbulb, Clock, Coffee, Book, Dumbbell, Music, Code, Users, ShoppingBag, Utensils, Briefcase, Heart, Sparkles, Repeat, ListChecks, Calendar, Trash2, Circle } from 'lucide-react';
+import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isSameDay, startOfWeek, endOfWeek, addMonths, subMonths, addWeeks, subWeeks, addDays, subDays } from 'date-fns';
 import { vi } from 'date-fns/locale';
+import { calendarDate, parseLocalDate, todayDate } from '../utils/date';
+import { DataFeedback } from '../components/DataFeedback';
+import { eventDate, eventDayMinutes, eventTime, eventTimeRange, getEventOccurrence } from '../utils/calendar';
 
 type ViewMode = 'month' | 'week' | 'day';
 const eventColors = ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f97316', '#eab308', '#22c55e', '#06b6d4'];
@@ -26,13 +29,6 @@ const activitySuggestions = [
   { icon: Music, name: 'Giải trí/Xem phim', duration: 90, timeRange: [21, 23], category: 'relax', color: '#a855f7' },
 ];
 
-const quickTasks = [
-  { name: 'Trả lời tin nhắn', duration: 15, icon: '💬' },
-  { name: 'Dọn dẹp bàn làm việc', duration: 15, icon: '🧹' },
-  { name: 'Uống nước & nghỉ mắt', duration: 10, icon: '💧' },
-  { name: 'Ghi chú ý tưởng', duration: 10, icon: '💡' },
-];
-
 interface FreeTimeSlot { date: Date; startHour: number; endHour: number; duration: number; suggestions: typeof activitySuggestions; }
 
 const HOUR_HEIGHT = 60;
@@ -42,17 +38,17 @@ const DISPLAY_HOURS = Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, i) =
 
 export function CalendarPage() {
   const { user } = useApp();
-  const { data: events = [], isLoading: l1, addRecord: addEvent, updateRecord: updateEvent, deleteRecord: deleteEvent } = useTableData<Event>('events');
-  // ĐÃ NÂNG CẤP: Lấy hàm sửa và xóa Task
-  const { data: tasks = [], isLoading: l2, updateRecord: updateTask, deleteRecord: deleteTask } = useTableData<Task>('tasks');
+  const { data: events = [], isLoading: l1, addRecord: addEvent, updateRecord: updateEvent, deleteRecord: deleteEvent, error: eventError, mutationError: eventMutationError, refetch: retryEvents, isSaving } = useTableData<Event>('events');
+  const { data: tasks = [], isLoading: l2, updateRecord: updateTask, error: taskError, mutationError: taskMutationError, refetch: retryTasks } = useTableData<Task>('tasks');
   const isLoading = l1 || l2;
 
-  const [currentDate, setCurrentDate] = useState(new Date());
+  const [currentDate, setCurrentDate] = useState(todayDate());
+  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('week');
   const [showModal, setShowModal] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [_selectedSlot, setSelectedSlot] = useState<FreeTimeSlot | null>(null);
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState('');
   
   // ĐÃ NÂNG CẤP: State cho Panel xem chi tiết Task
   const [detailTask, setDetailTask] = useState<string | null>(null);
@@ -94,78 +90,22 @@ export function CalendarPage() {
 
   const allEvents = [...events, ...taskEvents];
 
-  const getEventsForDate = (targetDate: Date) => {
-    const targetDateStr = format(targetDate, 'yyyy-MM-dd');
-    
-    return allEvents.filter(e => {
-      if (!e.startDate) return false;
-      const eventStartDateStr = e.startDate.split('T')[0];
-      
-      if (eventStartDateStr === targetDateStr) return true;
+  const getEventsForDate = (targetDate: Date) => allEvents.filter(e => getEventOccurrence(e, targetDate));
 
-      if (e.recurring && targetDateStr > eventStartDateStr) {
-        let recurringStr = e.recurring;
-        let recEndDate = '';
-        
-        if (recurringStr.includes('|')) {
-          const parts = recurringStr.split('|');
-          recurringStr = parts[0];
-          recEndDate = parts[1];
-        }
-
-        if (recEndDate && targetDateStr > recEndDate) {
-          return false;
-        }
-
-        const eStart = new Date(eventStartDateStr);
-        if (recurringStr === 'daily') return true;
-        if (recurringStr === 'weekly' && targetDate.getDay() === eStart.getDay()) return true;
-        if (recurringStr === 'monthly' && targetDate.getDate() === eStart.getDate()) return true;
-        
-        if (recurringStr.startsWith('weekly_custom:')) {
-          const selectedDays = recurringStr.split(':')[1].split(',').map(Number);
-          if (selectedDays.includes(targetDate.getDay())) return true;
-        }
-      }
-      return false;
-    });
-  };
-
-  const getEventStyle = (e: any) => {
-    let sH = 8, sM = 0, eH = 9, eM = 0; 
-    if (e.startDate && e.startDate.includes('T')) {
-      const parts = e.startDate.split('T')[1].split(':');
-      sH = parseInt(parts[0]); sM = parseInt(parts[1] || '0');
-    }
-    if (e.endDate && e.endDate.includes('T')) {
-      const parts = e.endDate.split('T')[1].split(':');
-      eH = parseInt(parts[0]); eM = parseInt(parts[1] || '0');
-    } else {
-      eH = sH + 1; eM = sM; 
-    }
-    
-    const startMins = sH * 60 + sM;
-    const endMins = eH * 60 + eM;
-    let top = startMins - (START_HOUR * 60); 
-    let height = endMins - startMins;
-
-    if (top < 0) { height += top; top = 0; } 
-    if (height < 20) height = 20; 
-
-    return { top: `${top}px`, height: `${height}px` };
+  const getEventStyle = (e: any, date: Date) => {
+    const minutes = eventDayMinutes(e, date);
+    if (!minutes) return { top: '0px', height: '0px' };
+    const top = Math.max(0, minutes.start - START_HOUR * 60);
+    const bottom = Math.min((END_HOUR + 1) * 60 - START_HOUR * 60, minutes.end - START_HOUR * 60);
+    if (bottom <= top) return { top: '0px', height: '0px' };
+    return { top: `${top}px`, height: `${Math.max(20, bottom - top)}px` };
   };
 
   const getBusyHours = (date: Date): Set<number> => {
-    const dayEvents = getEventsForDate(date);
     const busyHours = new Set<number>();
-    dayEvents.forEach(e => {
-      if (e.startDate.includes('T')) {
-        const h = parseInt(e.startDate.split('T')[1].split(':')[0]);
-        const eh = e.endDate.includes('T') ? parseInt(e.endDate.split('T')[1].split(':')[0]) : h + 1;
-        for (let i = h; i <= eh; i++) busyHours.add(i);
-      } else {
-        busyHours.add(8); busyHours.add(9);
-      }
+    getEventsForDate(date).forEach(e => {
+      const minutes = eventDayMinutes(e, date);
+      if (minutes) for (let hour = Math.floor(minutes.start / 60); hour < Math.ceil(minutes.end / 60); hour++) busyHours.add(hour);
     });
     return busyHours;
   };
@@ -174,17 +114,20 @@ export function CalendarPage() {
     const busyHours = getBusyHours(date);
     const slots: FreeTimeSlot[] = [];
     let slotStart = -1;
-    for (let h = 7; h <= 22; h++) {
-      if (!busyHours.has(h)) { if (slotStart === -1) slotStart = h; } 
-      else if (slotStart !== -1) {
-        const duration = (h - slotStart) * 60;
-        if (duration >= 30) {
-          const suggestions = activitySuggestions.filter(a => a.duration <= duration && slotStart >= a.timeRange[0] && slotStart < a.timeRange[1]);
-          slots.push({ date, startHour: slotStart, endHour: h, duration, suggestions: suggestions.length > 0 ? suggestions : activitySuggestions.filter(a => a.duration <= duration).slice(0, 3) });
-        }
-        slotStart = -1;
+    const pushSlot = (end: number) => {
+      if (slotStart === -1) return;
+      const duration = (end - slotStart) * 60;
+      if (duration >= 30) {
+        const suggestions = activitySuggestions.filter(a => a.duration <= duration && slotStart >= a.timeRange[0] && slotStart < a.timeRange[1]);
+        slots.push({ date, startHour: slotStart, endHour: end, duration, suggestions: suggestions.length > 0 ? suggestions : activitySuggestions.filter(a => a.duration <= duration).slice(0, 3) });
       }
+      slotStart = -1;
+    };
+    for (let h = 7; h < 23; h++) {
+      if (!busyHours.has(h)) { if (slotStart === -1) slotStart = h; }
+      else pushSlot(h);
     }
+    pushSlot(23);
     return slots;
   };
 
@@ -197,32 +140,24 @@ export function CalendarPage() {
     setShowModal(false);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    let finalRecurring = form.recurring;
-    if (form.recurring === 'weekly_custom') {
-      if (form.recurringDays.length === 0) finalRecurring = '';
-      else finalRecurring = `weekly_custom:${form.recurringDays.join(',')}`;
-    }
-    if (finalRecurring && form.recurringEndDate) {
-      finalRecurring += `|${form.recurringEndDate}`;
-    }
-
-    const eventData = { 
-      title: form.title, description: form.description, startDate: `${form.startDate}T${form.startTime}`, 
-      endDate: `${form.endDate || form.startDate}T${form.endTime}`, color: form.color, recurring: finalRecurring || null, userId: user?.id 
-    };
-
-    if (editingEventId) updateEvent({ id: editingEventId, data: eventData });
-    else addEvent(eventData as any);
-    closeModal();
+    if (form.recurring === 'weekly_custom' && form.recurringDays.length === 0) { setValidationError('Vui lòng chọn ít nhất một thứ trong tuần.'); return; }
+    if (form.recurring && form.recurringEndDate && form.recurringEndDate < form.startDate) { setValidationError('Ngày kết thúc lặp phải từ ngày bắt đầu trở đi.'); return; }
+    if (`${form.endDate || form.startDate}T${form.endTime}` <= `${form.startDate}T${form.startTime}`) { setValidationError('Thời gian kết thúc phải sau thời gian bắt đầu.'); return; }
+    setValidationError('');
+    let finalRecurring = form.recurring === 'weekly_custom' ? `weekly_custom:${form.recurringDays.join(',')}` : form.recurring;
+    if (finalRecurring && form.recurringEndDate) finalRecurring += `|${form.recurringEndDate}`;
+    const eventData = { title: form.title, description: form.description, startDate: `${form.startDate}T${form.startTime}`, endDate: `${form.endDate || form.startDate}T${form.endTime}`, color: form.color, recurring: finalRecurring || null, userId: user?.id };
+    const saved = editingEventId ? await updateEvent({ id: editingEventId, data: eventData }) : await addEvent(eventData);
+    if (saved) closeModal();
   };
 
   const openAddModal = (date?: Date, clickHour?: number) => {
-    const d = date || new Date();
+    const d = date || todayDate();
     const startH = clickHour !== undefined ? clickHour : 9;
     const endH = startH + 1;
-    setForm({ ...form, startDate: format(d, 'yyyy-MM-dd'), endDate: format(d, 'yyyy-MM-dd'), startTime: `${startH.toString().padStart(2, '0')}:00`, endTime: `${Math.min(endH, 23).toString().padStart(2, '0')}:00`, recurringDays: [d.getDay()], recurringEndDate: '' });
+    setForm({ ...form, startDate: calendarDate(d), endDate: calendarDate(d), startTime: `${startH.toString().padStart(2, '0')}:00`, endTime: endH > 23 ? '23:59' : `${endH.toString().padStart(2, '0')}:00`, recurringDays: [d.getDay()], recurringEndDate: '' });
     setEditingEventId(null);
     setShowModal(true);
   };
@@ -234,8 +169,10 @@ export function CalendarPage() {
        return;
     }
     
-    const startParts = e.startDate ? e.startDate.split('T') : [format(new Date(), 'yyyy-MM-dd'), '09:00'];
-    const endParts = e.endDate ? e.endDate.split('T') : [startParts[0], '10:00'];
+    const startDate = e.startDate ? eventDate(e.startDate) : calendarDate(todayDate());
+    const startTime = eventTime(e.startDate, '09:00');
+    const endDate = e.endDate ? eventDate(e.endDate) : startDate;
+    const endTime = eventTime(e.endDate, '10:00');
     let recurringType = e.recurring || '';
     let recDays: number[] = [];
     let recEndDate = '';
@@ -250,7 +187,7 @@ export function CalendarPage() {
       recurringType = 'weekly_custom';
     }
 
-    setForm({ title: e.title, description: e.description || '', startDate: startParts[0], startTime: startParts[1]?.substring(0, 5) || '09:00', endDate: endParts[0] || startParts[0], endTime: endParts[1]?.substring(0, 5) || '10:00', color: e.color, recurring: recurringType as any, recurringDays: recDays, recurringEndDate: recEndDate });
+    setForm({ title: e.title, description: e.description || '', startDate, startTime, endDate, endTime, color: e.color, recurring: recurringType as any, recurringDays: recDays, recurringEndDate: recEndDate });
     setEditingEventId(e.id);
     setShowModal(true);
   };
@@ -274,11 +211,12 @@ export function CalendarPage() {
     updateTask({ id: taskId, data: { subtasks: task.subtasks?.filter(s => s.id !== subtaskId) || [] } });
   };
 
-  const today = new Date();
+  const today = todayDate();
   if (isLoading) return <div className="p-6 flex justify-center"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div>;
 
   return (
     <div className="p-6 space-y-6">
+      <DataFeedback error={eventError || taskError} mutationError={eventMutationError || taskMutationError || validationError} onRetry={() => { if (eventError) retryEvents(); if (taskError) retryTasks(); }} />
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">📅 Lịch & Sự kiện</h1>
@@ -312,7 +250,7 @@ export function CalendarPage() {
           {viewMode === 'day' && format(currentDate, "EEEE, dd 'tháng' MM, yyyy", { locale: vi })}
         </h2>
         <div className="flex gap-2">
-          <button onClick={() => setCurrentDate(new Date())} className="px-3 py-1.5 text-sm border dark:border-gray-600 dark:text-white rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors font-medium">Hôm nay</button>
+          <button onClick={() => setCurrentDate(todayDate())} className="px-3 py-1.5 text-sm border dark:border-gray-600 dark:text-white rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors font-medium">Hôm nay</button>
           <button onClick={() => navigate(1)} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"><ChevronRight className="w-5 h-5 dark:text-white" /></button>
         </div>
       </div>
@@ -324,7 +262,7 @@ export function CalendarPage() {
             {calendarDays.map((day, i) => {
               const dayEvents = getEventsForDate(day);
               return (
-                <div key={i} onClick={() => { setSelectedDate(day); setCurrentDate(day); setViewMode('day'); }} className={`min-h-[120px] p-2 border-b border-r dark:border-gray-700 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors ${!isSameMonth(day, currentDate) ? 'opacity-40 bg-gray-50/50 dark:bg-gray-900/50' : ''}`}>
+                <div key={i} onClick={() => { setSelectedDate(day); setCurrentDate(day); setViewMode('day'); }} className={`min-h-[120px] p-2 border-b border-r dark:border-gray-700 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors ${!isSameMonth(day, currentDate) ? 'opacity-40 bg-gray-50/50 dark:bg-gray-900/50' : ''} ${selectedDate && calendarDate(selectedDate) === calendarDate(day) ? 'ring-2 ring-inset ring-indigo-400' : ''}`}>
                   <div className="flex justify-between mb-2"><div className={`w-7 h-7 flex items-center justify-center rounded-full font-medium ${isSameDay(day, today) ? 'bg-indigo-600 text-white' : 'dark:text-white'}`}>{format(day, 'd')}</div></div>
                   <div className="space-y-1">
                     {dayEvents.slice(0, 4).map(e => (
@@ -367,7 +305,8 @@ export function CalendarPage() {
                   <div key={i} className={`relative border-r dark:border-gray-700 last:border-r-0 ${isSameDay(d, today) ? 'bg-indigo-50/30 dark:bg-indigo-900/10' : ''}`} style={{ height: `${DISPLAY_HOURS.length * HOUR_HEIGHT}px` }} onDoubleClick={(e) => { const rect = e.currentTarget.getBoundingClientRect(); const y = e.clientY - rect.top; openAddModal(d, Math.floor(y / HOUR_HEIGHT) + START_HOUR); }}>
                     <div className="absolute inset-0 pointer-events-none">{DISPLAY_HOURS.map(h => <div key={h} className="border-b dark:border-gray-700/50" style={{ height: `${HOUR_HEIGHT}px` }}></div>)}</div>
                     {dayEvents.map(e => {
-                      const style = getEventStyle(e);
+                      const style = getEventStyle(e, d);
+                      if (style.height === '0px') return null;
                       return (
                         <div key={e.id} onClick={(ev) => { ev.stopPropagation(); openEditModal(e); }} className="absolute left-1 right-1 rounded-lg p-1.5 text-white shadow-md overflow-hidden flex flex-col transition-transform hover:scale-[1.02] hover:z-20 group border border-white/20 cursor-pointer" style={{ ...style, backgroundColor: e.color }} title={`${e.title}`}>
                           <div className="text-xs font-semibold leading-tight line-clamp-2">
@@ -375,7 +314,7 @@ export function CalendarPage() {
                             {(e as any).isTask && <CheckCircle className="w-3 h-3 inline mr-1 -mt-0.5 opacity-80" />}
                             {e.title}
                           </div>
-                          <div className="text-[10px] opacity-90 mt-1 font-medium">{e.startDate?.includes('T') ? format(new Date(e.startDate), 'HH:mm') : '08:00'} - {e.endDate?.includes('T') ? format(new Date(e.endDate), 'HH:mm') : '09:00'}</div>
+                          <div className="text-[10px] opacity-90 mt-1 font-medium">{eventTimeRange(e, d)}</div>
                           {!(e as any).isTask && <button onClick={(ev) => { ev.stopPropagation(); deleteEvent(e.id); }} className="absolute top-1 right-1 p-0.5 bg-black/20 hover:bg-black/40 rounded opacity-0 group-hover:opacity-100 transition-opacity"><X className="w-3 h-3" /></button>}
                         </div>
                       );
@@ -402,14 +341,15 @@ export function CalendarPage() {
                  <div className="relative bg-gray-50/30 dark:bg-gray-900/20" style={{ height: `${DISPLAY_HOURS.length * HOUR_HEIGHT}px` }} onDoubleClick={(e) => { const rect = e.currentTarget.getBoundingClientRect(); const y = e.clientY - rect.top; openAddModal(currentDate, Math.floor(y / HOUR_HEIGHT) + START_HOUR); }}>
                     {DISPLAY_HOURS.map(h => <div key={h} className="border-b dark:border-gray-700/50 pointer-events-none" style={{ height: `${HOUR_HEIGHT}px` }}></div>)}
                     {getEventsForDate(currentDate).map(e => {
-                       const style = getEventStyle(e);
+                       const style = getEventStyle(e, currentDate);
+                       if (style.height === '0px') return null;
                        return (
                           <div key={e.id} onClick={(ev) => { ev.stopPropagation(); openEditModal(e); }} className="absolute left-2 right-4 rounded-xl p-3 text-white shadow-lg flex flex-col transition-all hover:scale-[1.01] hover:shadow-xl group border border-white/20 cursor-pointer" style={{ ...style, backgroundColor: e.color }}>
                              <div className="flex justify-between items-start">
                                 <span className="font-bold text-base leading-tight">{e.recurring && <Repeat className="w-4 h-4 inline mr-1.5 -mt-0.5 opacity-90" />}{(e as any).isTask && <CheckCircle className="w-4 h-4 inline mr-1.5 -mt-0.5 opacity-90" />}{e.title}</span>
                                 {!(e as any).isTask && <button onClick={(ev) => { ev.stopPropagation(); deleteEvent(e.id); }} className="p-1.5 bg-black/20 hover:bg-black/40 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity"><X className="w-4 h-4"/></button>}
                              </div>
-                             <div className="text-sm opacity-90 mt-1.5 font-medium flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" />{e.startDate?.includes('T') ? format(new Date(e.startDate), 'HH:mm') : '08:00'} - {e.endDate?.includes('T') ? format(new Date(e.endDate), 'HH:mm') : '09:00'}</div>
+                             <div className="text-sm opacity-90 mt-1.5 font-medium flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" />{eventTimeRange(e, currentDate)}</div>
                              {e.description && <div className="text-sm mt-2 opacity-80 line-clamp-2">{e.description}</div>}
                           </div>
                        )
@@ -430,7 +370,7 @@ export function CalendarPage() {
                       <div className="w-4 h-4 rounded-full mt-0.5 flex-shrink-0 shadow-sm flex items-center justify-center text-white" style={{ backgroundColor: e.color }}>{e.recurring && <Repeat className="w-2.5 h-2.5" />}</div>
                       <div>
                         <p className="text-sm font-bold dark:text-white leading-tight">{e.title}</p>
-                        <p className="text-xs text-gray-600 dark:text-gray-400 mt-1 font-medium">{e.startDate?.includes('T') ? format(new Date(e.startDate), 'HH:mm') : '08:00'} - {e.endDate?.includes('T') ? format(new Date(e.endDate), 'HH:mm') : '09:00'}</p>
+                        <p className="text-xs text-gray-600 dark:text-gray-400 mt-1 font-medium">{eventTimeRange(e, currentDate)}</p>
                       </div>
                     </div>
                   ))}
@@ -464,7 +404,7 @@ export function CalendarPage() {
                 </div>
                 <div className="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3">
                   <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">Hạn chót</div>
-                  <div className="flex items-center gap-1"><Calendar className="w-4 h-4 text-gray-500" /><span className="text-sm font-medium text-gray-900 dark:text-white">{format(new Date(detailTaskData.dueDate), 'dd/MM/yyyy')}</span></div>
+                  <div className="flex items-center gap-1"><Calendar className="w-4 h-4 text-gray-500" /><span className="text-sm font-medium text-gray-900 dark:text-white">{detailTaskData.dueDate ? format(parseLocalDate(detailTaskData.dueDate), 'dd/MM/yyyy') : '—'}</span></div>
                 </div>
               </div>
 
@@ -488,7 +428,7 @@ export function CalendarPage() {
                             {(sub.startTime || sub.endTime) && (
                                <div className="text-xs text-gray-500 mt-1.5 font-medium flex items-center gap-1 bg-white dark:bg-gray-800 px-2 py-1 rounded w-fit border dark:border-gray-600 shadow-sm">
                                   <Clock className="w-3 h-3" />
-                                  {sub.dueDate ? format(new Date(sub.dueDate), 'dd/MM/yyyy') : ''} 
+                                  {sub.dueDate ? format(parseLocalDate(sub.dueDate), 'dd/MM/yyyy') : ''}
                                   {(sub.startTime || sub.endTime) ? ` • ${sub.startTime || '00:00'} - ${sub.endTime || '23:59'}` : ''}
                                </div>
                             )}
@@ -514,20 +454,21 @@ export function CalendarPage() {
               <button onClick={closeModal} className="p-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"><X className="w-5 h-5 text-gray-500" /></button>
             </div>
             <form onSubmit={handleSubmit} className="space-y-5">
+              <DataFeedback mutationError={eventMutationError || validationError} />
               <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Tiêu đề sự kiện *</label><input type="text" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} className="w-full p-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-indigo-500 bg-gray-50 dark:bg-gray-800" required placeholder="VD: Họp dự án..." /></div>
               <div className="grid grid-cols-2 gap-4 bg-gray-50 dark:bg-gray-900/50 p-4 rounded-xl border dark:border-gray-700">
                 <div className="space-y-2"><label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">Bắt đầu</label><input type="date" value={form.startDate} onChange={e => setForm({ ...form, startDate: e.target.value, endDate: form.endDate || e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /><input type="time" value={form.startTime} onChange={e => setForm({ ...form, startTime: e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /></div>
                 <div className="space-y-2"><label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">Kết thúc</label><input type="date" value={form.endDate} onChange={e => setForm({ ...form, endDate: e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /><input type="time" value={form.endTime} onChange={e => setForm({ ...form, endTime: e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /></div>
                 <div className="space-y-2 col-span-2 pt-2 border-t dark:border-gray-700">
                   <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1"><Repeat className="w-3 h-3"/> Lặp lại sự kiện</label>
-                  <select value={form.recurring} onChange={e => { const val = e.target.value; let days = form.recurringDays; if (val === 'weekly_custom' && days.length === 0) { const dStr = form.startDate; const d = dStr ? new Date(dStr) : new Date(); days = [d.getDay()]; } setForm({ ...form, recurring: val as any, recurringDays: days }); }} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500"><option value="">Không lặp lại</option><option value="daily">Hằng ngày</option><option value="weekly">Hằng tuần (Cùng thứ)</option><option value="weekly_custom">Tùy chọn thứ trong tuần</option><option value="monthly">Hằng tháng (Cùng ngày)</option></select>
+                  <select value={form.recurring} onChange={e => { const val = e.target.value; let days = form.recurringDays; if (val === 'weekly_custom' && days.length === 0) { const dStr = form.startDate; const d = dStr ? parseLocalDate(dStr) : todayDate(); days = [d.getDay()]; } setForm({ ...form, recurring: val as any, recurringDays: days }); }} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500"><option value="">Không lặp lại</option><option value="daily">Hằng ngày</option><option value="weekly">Hằng tuần (Cùng thứ)</option><option value="weekly_custom">Tùy chọn thứ trong tuần</option><option value="monthly">Hằng tháng (Cùng ngày)</option></select>
                   {form.recurring === 'weekly_custom' && <div className="flex gap-1 mt-2">{[{ l: 'T2', v: 1 }, { l: 'T3', v: 2 }, { l: 'T4', v: 3 }, { l: 'T5', v: 4 }, { l: 'T6', v: 5 }, { l: 'T7', v: 6 }, { l: 'CN', v: 0 }].map(day => { const isSelected = form.recurringDays.includes(day.v); return <button key={day.v} type="button" onClick={() => { const next = isSelected ? form.recurringDays.filter(d => d !== day.v) : [...form.recurringDays, day.v]; setForm({...form, recurringDays: next}); }} className={`flex-1 py-1.5 text-xs font-bold rounded-md transition-colors border ${isSelected ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'}`}>{day.l}</button> })}</div>}
                   {form.recurring && <div className="mt-3 pt-2 border-t border-dashed dark:border-gray-700"><label className="block text-xs font-bold text-gray-500 mb-1">Lặp lại đến ngày (Tùy chọn)</label><input type="date" value={form.recurringEndDate} onChange={e => setForm({...form, recurringEndDate: e.target.value})} min={form.startDate} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" /></div>}
                 </div>
               </div>
               <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Ghi chú thêm</label><textarea value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} className="w-full p-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white resize-none bg-gray-50 dark:bg-gray-800 focus:ring-2 focus:ring-indigo-500" rows={2} placeholder="Nhập ghi chú..." /></div>
               <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Phân loại màu sắc</label><div className="flex gap-3 flex-wrap">{eventColors.map(color => <button key={color} type="button" onClick={() => setForm({ ...form, color })} className={`w-8 h-8 rounded-full transition-all duration-200 ${form.color === color ? 'ring-4 ring-offset-2 ring-indigo-200 dark:ring-offset-gray-800 scale-110 shadow-lg' : 'hover:scale-110 opacity-80 hover:opacity-100'}`} style={{ backgroundColor: color }} />)}</div></div>
-              <div className="pt-3 flex gap-3"><button type="button" onClick={closeModal} className="flex-1 py-3 border dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-xl font-bold hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">Hủy</button><button type="submit" className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl font-bold transition-colors shadow-md shadow-indigo-500/25">{editingEventId ? 'Cập nhật' : 'Lưu sự kiện'}</button></div>
+              <div className="pt-3 flex gap-3"><button type="button" onClick={closeModal} className="flex-1 py-3 border dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-xl font-bold hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">Hủy</button><button type="submit" disabled={isSaving} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl font-bold transition-colors shadow-md shadow-indigo-500/25 disabled:opacity-50">{editingEventId ? 'Cập nhật' : 'Lưu sự kiện'}</button></div>
             </form>
           </div>
         </div>

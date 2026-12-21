@@ -3,13 +3,14 @@ import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData';
 import { Note } from '../types';
 import { Plus, Search, Pin, Trash2, X, Edit2 } from 'lucide-react';
-import { format } from 'date-fns';
+import { formatLocalDateTime } from '../utils/date';
+import { DataFeedback } from '../components/DataFeedback';
 
 const noteColors = ['#fef3c7', '#dcfce7', '#dbeafe', '#fce7f3', '#f3e8ff', '#fef9c3', '#e0f2fe', '#ffe4e6'];
 
 export function Notes() {
   const { user } = useApp();
-  const { data: notes, isLoading, addRecord, updateRecord, deleteRecord } = useTableData<Note>('notes');
+  const { data: notes = [], isLoading, addRecord, updateRecord, deleteRecord, error, refetch, mutationError, isSaving } = useTableData<Note>('notes');
   
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -23,17 +24,11 @@ export function Notes() {
       return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
     });
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const now = new Date().toISOString();
-    if (editId) {
-      updateRecord({ id: editId, data: { ...form, updatedAt: now } });
-    } else {
-      addRecord({ ...form, userId: user?.id, createdAt: now, updatedAt: now });
-    }
-    setForm({ title: '', content: '', color: noteColors[0], pinned: false });
-    setEditId(null);
-    setShowModal(false);
+    const saved = editId ? await updateRecord({ id: editId, data: { ...form, updatedAt: now } }) : await addRecord({ ...form, userId: user?.id, createdAt: now, updatedAt: now });
+    if (saved) { setForm({ title: '', content: '', color: noteColors[0], pinned: false }); setEditId(null); setShowModal(false); }
   };
 
   const handleEdit = (note: Note) => {
@@ -51,6 +46,7 @@ export function Notes() {
 
   return (
     <div className="p-6 space-y-6">
+      <DataFeedback error={error} mutationError={mutationError} onRetry={refetch} />
       <div className="flex items-center justify-between flex-wrap gap-4">
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">📝 Ghi chú</h1>
         <button onClick={() => { setEditId(null); setForm({ title: '', content: '', color: noteColors[0], pinned: false }); setShowModal(true); }}
@@ -67,7 +63,7 @@ export function Notes() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
         {filtered.length === 0 ? (
-          <div className="col-span-full text-center py-12 text-gray-500 dark:text-gray-400">Không tìm thấy ghi chú</div>
+          <div className="col-span-full text-center py-12 text-gray-500 dark:text-gray-400">{error ? 'Không thể hiển thị ghi chú. Vui lòng thử lại.' : 'Không tìm thấy ghi chú'}</div>
         ) : filtered.map(note => (
           <div key={note.id} className="rounded-xl p-4 shadow-sm border dark:border-gray-700 relative group animate-fadeIn"
             style={{ backgroundColor: note.color + '40' }}>
@@ -81,7 +77,7 @@ export function Notes() {
             </div>
             {note.pinned && <span className="text-xs mb-2 block">📌 Đã ghim</span>}
             <p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap line-clamp-6">{note.content}</p>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-3">{format(new Date(note.updatedAt), 'dd/MM/yyyy HH:mm')}</p>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-3">{formatLocalDateTime(note.updatedAt)}</p>
           </div>
         ))}
       </div>
@@ -94,6 +90,7 @@ export function Notes() {
               <button onClick={() => setShowModal(false)}><X className="w-5 h-5 text-gray-500" /></button>
             </div>
             <form onSubmit={handleSubmit} className="p-4 space-y-4">
+              <DataFeedback mutationError={mutationError} />
               <input type="text" placeholder="Tiêu đề *" required value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} className="w-full px-3 py-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white" />
               <textarea placeholder="Nội dung" value={form.content} onChange={e => setForm({ ...form, content: e.target.value })} className="w-full px-3 py-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white resize-none" rows={8} />
               <div className="flex gap-2 flex-wrap">
@@ -103,7 +100,7 @@ export function Notes() {
                 <input type="checkbox" checked={form.pinned} onChange={e => setForm({ ...form, pinned: e.target.checked })} className="w-4 h-4 rounded text-indigo-600" />
                 📌 Ghim lên đầu
               </label>
-              <button type="submit" className="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-2 rounded-lg font-medium">{editId ? 'Cập nhật' : 'Tạo ghi chú'}</button>
+              <button type="submit" disabled={isSaving} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-2 rounded-lg font-medium disabled:opacity-50">{editId ? 'Cập nhật' : 'Tạo ghi chú'}</button>
             </form>
           </div>
         </div>

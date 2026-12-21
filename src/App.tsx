@@ -27,31 +27,23 @@ const queryClient = new QueryClient({
   },
 });
 
-class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; error: Error | null }> {
-  constructor(props: { children: ReactNode }) {
-    super(props);
-    this.state = { hasError: false, error: null };
-  }
-  static getDerivedStateFromError(error: Error) {
-    return { hasError: true, error };
-  }
-  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('UI Crash Error:', error, errorInfo);
-  }
+export class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
+  state = { hasError: false };
+  static getDerivedStateFromError() { return { hasError: true }; }
+  componentDidCatch(error: Error, errorInfo: ErrorInfo) { console.error('Life OS UI error:', error, errorInfo); }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-red-50 flex flex-col items-center justify-center p-8">
-          <h1 className="text-3xl font-bold text-red-600 mb-4">⚠️ Lỗi Hiển Thị Dashboard</h1>
-          <p className="text-gray-700 mb-4">Giao diện đang cố đọc một dữ liệu bị thiếu. Vui lòng copy đoạn lỗi dưới đây gửi cho tôi:</p>
-          <pre className="bg-white p-6 rounded shadow-lg text-sm text-red-500 overflow-auto w-full max-w-4xl border border-red-200">
-            <strong>{this.state.error?.message}</strong>
-            {'\n\n'}
-            {this.state.error?.stack}
-          </pre>
-          <button onClick={() => window.location.reload()} className="mt-6 px-6 py-2 bg-red-600 text-white rounded hover:bg-red-700 font-medium">
-            Tải lại trang
-          </button>
+        <div className="min-h-screen flex items-center justify-center bg-gray-50 px-6 py-12 dark:bg-gray-900">
+          <div role="alert" aria-live="assertive" className="w-full max-w-lg rounded-2xl border border-gray-200 bg-white p-8 text-center shadow-sm dark:border-gray-700 dark:bg-gray-800">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-indigo-100 text-2xl dark:bg-indigo-900/40" aria-hidden="true">✨</div>
+            <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Life OS gặp sự cố hiển thị</h1>
+            <p className="mt-3 text-sm text-gray-600 dark:text-gray-300">Dữ liệu của bạn không bị xóa. Hãy tải lại trang hoặc quay về Dashboard để tiếp tục.</p>
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              <button type="button" onClick={() => window.location.reload()} className="rounded-lg bg-indigo-600 px-5 py-2 font-medium text-white hover:bg-indigo-700">Tải lại trang</button>
+              <a href="/dashboard" className="rounded-lg border border-gray-300 px-5 py-2 font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700">Về Dashboard</a>
+            </div>
+          </div>
         </div>
       );
     }

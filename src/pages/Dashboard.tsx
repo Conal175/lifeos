@@ -2,11 +2,14 @@ import { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData';
 import { Transaction, Task, SavingsGoal, Event, Debt, Investment, Budget } from '../types';
-import { Wallet, ArrowUpRight, ArrowDownRight, Target, CheckCircle, TrendingUp, AlertTriangle, Calendar as CalendarIcon } from 'lucide-react';
+import { Wallet, ArrowUpRight, ArrowDownRight, Target, AlertTriangle } from 'lucide-react';
 import { PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from 'recharts';
-import { format, eachDayOfInterval, addDays, addMonths, subMonths, differenceInDays, subDays } from 'date-fns';
+import { format, eachDayOfInterval } from 'date-fns';
 import { vi } from 'date-fns/locale';
-import { getLocalDateString } from '../utils/date';
+import { getLocalDateString, getDaysAgo, isDateOverdue, parseToLocalDateString, todayDate } from '../utils/date';
+import { getBudgetSpent, summarizeTransactions } from '../utils/finance';
+import { DataFeedback } from '../components/DataFeedback';
+import { getEventOccurrence } from '../utils/calendar';
 
 const avatars = ['👤', '👨', '👩', '🧑', '👨‍💼', '👩‍💼'];
 const categoryColors = ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f97316', '#eab308'];
@@ -14,52 +17,15 @@ const categoryColors = ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f97316', '
 export function Dashboard() {
   const { user, theme } = useApp(); 
   
-  const { data: transactions = [], isLoading: loadingTx } = useTableData<Transaction>('transactions', 'date', 60);
-  const { data: tasks = [], isLoading: loadingTasks } = useTableData<Task>('tasks');
-  const { data: savingsGoals = [] } = useTableData<SavingsGoal>('savings_goals');
-  const { data: events = [] } = useTableData<Event>('events');
-  const { data: debts = [] } = useTableData<Debt>('debts');
-  const { data: investments = [] } = useTableData<Investment>('investments');
-  const { data: budgets = [] } = useTableData<Budget>('budgets');
+  const { data: transactions = [], isLoading: loadingTx, error: transactionError, refetch: retryTransactions } = useTableData<Transaction>('transactions', 'date', 60);
+  const { data: tasks = [], isLoading: loadingTasks, error: taskError, refetch: retryTasks } = useTableData<Task>('tasks');
+  const { error: goalsError, refetch: retryGoals } = useTableData<SavingsGoal>('savings_goals');
+  const { data: events = [], error: eventError, refetch: retryEvents } = useTableData<Event>('events');
+  const { data: debts = [], error: debtError, refetch: retryDebts } = useTableData<Debt>('debts');
+  const { error: investmentError, refetch: retryInvestments } = useTableData<Investment>('investments');
+  const { data: budgets = [], error: budgetError, refetch: retryBudgets } = useTableData<Budget>('budgets');
 
-  // ĐỒNG BỘ THUẬT TOÁN TÍNH CHU KỲ VÀO DASHBOARD ĐỂ BÁO ĐỘNG NGÂN SÁCH CHUẨN XÁC
-  const budgetsWithCalculatedSpent = useMemo(() => {
-    const now = new Date();
-    return budgets.map(budget => {
-      const baseStart = new Date(`${budget.startDate}T00:00:00`);
-      let start = new Date(baseStart);
-      let end = new Date(baseStart);
-
-      if (now >= baseStart) {
-        if (budget.period === 'month') {
-          start.setFullYear(now.getFullYear(), now.getMonth(), baseStart.getDate());
-          if (start > now) start = subMonths(start, 1);
-          end = addMonths(start, 1);
-        } else {
-          const diff = differenceInDays(now, baseStart);
-          const weeksPassed = Math.floor(diff / 7);
-          start = addDays(baseStart, weeksPassed * 7);
-          end = addDays(start, 7);
-        }
-      } else {
-        end = budget.period === 'month' ? addMonths(start, 1) : addDays(start, 7);
-      }
-
-      const startStr = format(start, 'yyyy-MM-dd');
-      const endStr = format(end, 'yyyy-MM-dd');
-
-      const actualSpent = transactions
-        .filter(t => t.type === 'expense')
-        .filter(t => t.category === (budget.category || budget.name))
-        .filter(t => {
-          const tDate = t.date.split('T')[0];
-          return tDate >= startStr && tDate < endStr;
-        })
-        .reduce((sum, t) => sum + t.amount, 0);
-
-      return { ...budget, spent: actualSpent };
-    });
-  }, [budgets, transactions]);
+  const budgetsWithCalculatedSpent = useMemo(() => budgets.map(budget => ({ ...budget, spent: getBudgetSpent(budget, transactions).spent })), [budgets, transactions]);
 
   const [todayTasks, setTodayTasks] = useState(0);
   const [completedToday, setCompletedToday] = useState(0);
@@ -67,24 +33,17 @@ export function Dashboard() {
   useEffect(() => {
     const today = getLocalDateString();
     const todayTasksCount = tasks.filter(t => t.dueDate && t.dueDate.split('T')[0] === today).length;
-    const completedTodayCount = tasks.filter(t => t.completedAt && t.completedAt.split('T')[0] === today).length;
+    const completedTodayCount = tasks.filter(t => t.completedAt && parseToLocalDateString(t.completedAt) === today).length;
     setTodayTasks(todayTasksCount);
     setCompletedToday(completedTodayCount);
   }, [tasks]);
 
   if (loadingTx || loadingTasks) return <div className="p-6 flex justify-center items-center h-64"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div>;
 
-  const totalIncome = transactions.filter(t => t.type === 'income').reduce((sum, t) => sum + (t.amount || 0), 0);
-  const totalExpense = transactions.filter(t => t.type === 'expense').reduce((sum, t) => sum + (t.amount || 0), 0);
-  const balance = totalIncome - totalExpense;
-  const savingsRate = totalIncome > 0 ? ((totalIncome - totalExpense) / totalIncome) * 100 : 0;
+  const { income: totalIncome, expense: totalExpense, net: balance, savingsRate } = summarizeTransactions(transactions);
+  const financeUnavailable = Boolean(transactionError && transactions.length === 0);
 
-  const totalTasks = tasks.length;
-  const completedTasks = tasks.filter(t => t.completed).length;
-  const taskProgress = totalTasks > 0 ? (completedTasks / totalTasks) * 100 : 0;
-  const recentTransactions = transactions.slice(0, 5);
-
-  const last7Days = eachDayOfInterval({ start: new Date(Date.now() - 6 * 24 * 60 * 60 * 1000), end: new Date() });
+  const last7Days = eachDayOfInterval({ start: getDaysAgo(6), end: todayDate() });
   const cashFlowData = last7Days.map(day => {
     const dateStr = format(day, 'yyyy-MM-dd');
     const dayIncome = transactions.filter(t => t.type === 'income' && t.date && t.date.startsWith(dateStr)).reduce((sum, t) => sum + (t.amount || 0), 0);
@@ -100,16 +59,17 @@ export function Dashboard() {
   const pieData = Object.entries(expenseByCategory).sort((a, b) => b[1] - a[1]).slice(0, 6)
     .map(([name, value], index) => ({ name, value, color: categoryColors[index % categoryColors.length] }));
 
-  const todayEvents = events.filter(e => e.startDate && e.startDate.split('T')[0] === getLocalDateString());
-  const overdueTasks = tasks.filter(t => !t.completed && t.dueDate && new Date(t.dueDate) < new Date());
+  const todayEvents = events.filter(e => getEventOccurrence(e, getLocalDateString()));
+  const overdueTasks = tasks.filter(t => !t.completed && isDateOverdue(t.dueDate));
   const taskCompletionToday = todayTasks > 0 ? (completedToday / todayTasks) * 100 : 0;
 
   return (
     <div className="p-6 space-y-6">
+      <DataFeedback error={transactionError || taskError || goalsError || eventError || debtError || investmentError || budgetError} onRetry={() => { if (transactionError) retryTransactions(); if (taskError) retryTasks(); if (goalsError) retryGoals(); if (eventError) retryEvents(); if (debtError) retryDebts(); if (investmentError) retryInvestments(); if (budgetError) retryBudgets(); }} />
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Chào {user?.name || 'Bạn'}! 👋</h1>
-          <p className="text-gray-600 dark:text-gray-400">{format(new Date(), "EEEE, dd 'tháng' MM, yyyy", { locale: vi })}</p>
+          <p className="text-gray-600 dark:text-gray-400">{format(todayDate(), "EEEE, dd 'tháng' MM, yyyy", { locale: vi })}</p>
         </div>
         <div className="w-12 h-12 bg-indigo-100 dark:bg-indigo-900 rounded-full flex items-center justify-center text-2xl">{avatars[user?.avatar || 0]}</div>
       </div>
@@ -127,29 +87,30 @@ export function Dashboard() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm border dark:border-gray-700">
-          <div className="flex items-center justify-between mb-2"><Wallet className="w-5 h-5 text-indigo-400" /><span className="text-sm text-gray-500">Số dư</span></div>
-          <p className="text-2xl font-bold dark:text-white">{balance.toLocaleString('vi-VN')} ₫</p>
+          <div className="flex items-center justify-between mb-2"><Wallet className="w-5 h-5 text-indigo-400" /><span className="text-sm text-gray-500">Thu – chi trong kỳ</span></div>
+          <p className="text-2xl font-bold dark:text-white">{financeUnavailable ? '—' : `${balance.toLocaleString('vi-VN')} ₫`}</p>
+          <p className="text-xs text-gray-500">60 ngày; không có số dư đầu kỳ/tài khoản.</p>
         </div>
         <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm border dark:border-gray-700">
           <div className="flex items-center justify-between mb-2"><ArrowUpRight className="w-5 h-5 text-green-500" /><span className="text-sm text-gray-500">Tổng thu</span></div>
-          <p className="text-2xl font-bold text-green-500">+{totalIncome.toLocaleString('vi-VN')} ₫</p>
+          <p className="text-2xl font-bold text-green-500">{financeUnavailable ? '—' : `+${totalIncome.toLocaleString('vi-VN')} ₫`}</p>
         </div>
         <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm border dark:border-gray-700">
           <div className="flex items-center justify-between mb-2"><ArrowDownRight className="w-5 h-5 text-red-500" /><span className="text-sm text-gray-500">Tổng chi</span></div>
-          <p className="text-2xl font-bold text-red-500">{totalExpense.toLocaleString('vi-VN')} ₫</p>
+          <p className="text-2xl font-bold text-red-500">{financeUnavailable ? '—' : `${totalExpense.toLocaleString('vi-VN')} ₫`}</p>
         </div>
         <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm border dark:border-gray-700">
           <div className="flex items-center justify-between mb-2"><Target className="w-5 h-5 text-purple-500" /><span className="text-sm text-gray-500">% Tiết kiệm</span></div>
-          <p className={`text-2xl font-bold ${savingsRate >= 0 ? 'text-green-500' : 'text-red-500'}`}>{savingsRate.toFixed(1)}%</p>
+          <p className={`text-2xl font-bold ${savingsRate >= 0 ? 'text-green-500' : 'text-red-500'}`}>{financeUnavailable ? '—' : `${savingsRate.toFixed(1)}%`}</p>
         </div>
       </div>
 
       {/* ÁP DỤNG MẢNG CÓ TÍNH TOÁN ĐỂ HIỂN THỊ CẢNH BÁO */}
-      {(overdueTasks.length > 0 || debts.some(d => !d.completed && d.dueDate && new Date(d.dueDate) < new Date()) || budgetsWithCalculatedSpent.some(b => b.limit > 0 && (b.spent / b.limit) >= 0.8)) && (
+      {(overdueTasks.length > 0 || debts.some(d => !d.completed && isDateOverdue(d.dueDate)) || budgetsWithCalculatedSpent.some(b => b.limit > 0 && (b.spent / b.limit) >= 0.8)) && (
         <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-4">
           <div className="flex items-center gap-2 text-red-600 dark:text-red-400 mb-2"><AlertTriangle className="w-5 h-5" /><h3 className="font-semibold">Cảnh báo</h3></div>
           {overdueTasks.length > 0 && <p className="text-sm text-red-600 dark:text-red-400">• {overdueTasks.length} công việc quá hạn</p>}
-          {debts.filter(d => !d.completed && d.dueDate && new Date(d.dueDate) < new Date()).length > 0 && <p className="text-sm text-red-600 dark:text-red-400">• Có khoản nợ quá hạn</p>}
+          {debts.filter(d => !d.completed && isDateOverdue(d.dueDate)).length > 0 && <p className="text-sm text-red-600 dark:text-red-400">• Có khoản nợ quá hạn</p>}
           {budgetsWithCalculatedSpent.filter(b => b.limit > 0 && (b.spent / b.limit) >= 0.8).map(b => <p key={b.id} className="text-sm text-red-600 dark:text-red-400">• Ngân sách "{b.name}" đã sử dụng {((b.spent / b.limit) * 100).toFixed(0)}%</p>)}
         </div>
       )}

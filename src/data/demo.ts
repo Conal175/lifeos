@@ -1,7 +1,9 @@
 import { Transaction, Budget, Debt, Investment, SavingsGoal, Task, Event, Goal, Habit, Note, Journal, Notification, Activity } from '../types';
 
-const today = new Date();
-const fmt = (d: Date) => d.toISOString().split('T')[0];
+import { calendarDate, todayDate } from '../utils/date';
+
+const today = todayDate();
+const fmt = (d: Date) => calendarDate(d);
 const daysAgo = (n: number) => { const d = new Date(today); d.setDate(d.getDate() - n); return d; };
 const daysLater = (n: number) => { const d = new Date(today); d.setDate(d.getDate() + n); return d; };
 

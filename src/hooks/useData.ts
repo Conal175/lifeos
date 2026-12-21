@@ -1,50 +1,62 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchUserData, insertData, updateData, deleteData } from '../lib/supabase';
 import { useApp } from '../context/AppContext';
-import { generateId } from '../utils/storage'; // <-- ĐÃ THÊM HÀM TẠO ID
+import { generateId } from '../utils/storage';
 
-// Cỗ máy đa năng: Tự động kéo dữ liệu, lưu cache và cập nhật giao diện
+const EMPTY_DATA: never[] = [];
+
+export function tableQueryKey(tableName: string, userId?: string, dateColumn?: string, daysLimit?: number) {
+  return [tableName, userId ?? null, dateColumn ?? null, dateColumn ? daysLimit ?? 30 : null] as const;
+}
+
 export function useTableData<T>(tableName: string, dateColumn?: string, daysLimit?: number) {
   const { user } = useApp();
   const queryClient = useQueryClient();
+  const scope = [tableName, user?.id] as const;
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: scope });
 
-  // 1. KÉO DỮ LIỆU & LƯU CACHE (Chỉ chạy khi user đã đăng nhập)
   const query = useQuery({
-    queryKey: [tableName, user?.id],
-    queryFn: () => fetchUserData<T>(tableName, user?.id as string, dateColumn, daysLimit),
-    enabled: !!user?.id, // Nút công tắc: Có thẻ user mới cho kéo data
-    staleTime: 5 * 60 * 1000, // Giữ độ tươi của data trong 5 phút
+    queryKey: tableQueryKey(tableName, user?.id, dateColumn, daysLimit),
+    queryFn: () => fetchUserData<T>(tableName, user!.id, dateColumn, daysLimit),
+    enabled: !!user?.id,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
   });
 
-  // 2. CÁC HÀM THAO TÁC (Tự động xóa Cache cũ để web tự cập nhật data mới)
   const addMutation = useMutation({
-    mutationFn: (newData: any) => {
-      const dataToInsert = { ...newData };
-      // TỰ ĐỘNG BƠM ID NẾU DỮ LIỆU CHƯA CÓ ID
-      if (!dataToInsert.id) {
-        dataToInsert.id = generateId();
-      }
-      return insertData(tableName, dataToInsert);
+    mutationFn: (newData: Record<string, unknown>) => {
+      if (!user?.id) throw new Error('Bạn cần đăng nhập trước khi lưu dữ liệu.');
+      return insertData(tableName, { ...newData, userId: user.id, id: newData.id || generateId() });
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [tableName] }),
+    onSuccess: invalidate,
   });
-
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string, data: any }) => updateData(tableName, id, data),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [tableName] }),
+    mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) => updateData(tableName, id, data),
+    onSuccess: invalidate,
   });
+  const deleteMutation = useMutation({ mutationFn: (id: string) => deleteData(tableName, id), onSuccess: invalidate });
 
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => deleteData(tableName, id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [tableName] }),
-  });
+  const resetErrors = () => { addMutation.reset(); updateMutation.reset(); deleteMutation.reset(); };
+  const addRecord = async (data: Record<string, unknown>): Promise<boolean> => {
+    resetErrors();
+    try { await addMutation.mutateAsync(data); return true; } catch { return false; }
+  };
+  const updateRecord = async (data: { id: string; data: Record<string, unknown> }): Promise<boolean> => {
+    resetErrors();
+    try { await updateMutation.mutateAsync(data); return true; } catch { return false; }
+  };
+  const deleteRecord = async (id: string): Promise<boolean> => {
+    resetErrors();
+    try { return await deleteMutation.mutateAsync(id); } catch { return false; }
+  };
 
-  return { 
-    data: query.data || [], 
-    isLoading: query.isLoading, 
+  return {
+    data: query.error && query.data === undefined ? undefined : query.data ?? EMPTY_DATA as T[],
+    isLoading: query.isLoading,
     error: query.error,
-    addRecord: addMutation.mutate,
-    updateRecord: updateMutation.mutate,
-    deleteRecord: deleteMutation.mutate
+    refetch: query.refetch,
+    mutationError: addMutation.error ?? updateMutation.error ?? deleteMutation.error,
+    isSaving: addMutation.isPending || updateMutation.isPending || deleteMutation.isPending,
+    addRecord, updateRecord, deleteRecord,
   };
 }

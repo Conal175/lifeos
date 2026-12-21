@@ -3,10 +3,11 @@ import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData';
 import { Investment } from '../types';
 import { DollarSign, TrendingUp, TrendingDown, Plus, Trash2, Edit2, X, PieChart, BarChart3 } from 'lucide-react';
+import { DataFeedback } from '../components/DataFeedback';
 
 export function Investments() {
   const { user } = useApp();
-  const { data: investments = [], isLoading, addRecord, updateRecord, deleteRecord } = useTableData<Investment>('investments');
+  const { data: investments = [], isLoading, addRecord, updateRecord, deleteRecord, error, refetch, mutationError, isSaving } = useTableData<Investment>('investments');
   
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -36,21 +37,18 @@ export function Investments() {
   const openCreate = () => { setEditingId(null); setForm({ name: '', type: 'stock', quantity: '', avgPrice: '', currentPrice: '' }); setShowModal(true); };
   const openEdit = (inv: typeof investments[0]) => { setEditingId(inv.id); setForm({ name: inv.name, type: inv.type, quantity: inv.quantity.toString(), avgPrice: inv.avgPrice.toString(), currentPrice: inv.currentPrice.toString() }); setShowModal(true); };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const data = { name: form.name, type: form.type, quantity: parseFloat(form.quantity), avgPrice: parseFloat(form.avgPrice), currentPrice: parseFloat(form.currentPrice) };
-    if (editingId) {
-      updateRecord({ id: editingId, data });
-    } else {
-      addRecord({ ...data, userId: user?.id });
-    }
-    setShowModal(false);
+    const saved = editingId ? await updateRecord({ id: editingId, data }) : await addRecord({ ...data, userId: user?.id });
+    if (saved) setShowModal(false);
   };
 
   if (isLoading) return <div className="p-6 flex justify-center"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div>;
 
   return (
     <div className="p-6 space-y-6">
+      <DataFeedback error={error} mutationError={mutationError} onRetry={refetch} />
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">💹 Quản lý Đầu tư</h1>
@@ -173,7 +171,7 @@ export function Investments() {
               })}
             </tbody>
           </table>
-          {investments.length === 0 && (
+          {investments.length === 0 && !error && (
             <div className="p-12 text-center">
               <div className="w-16 h-16 bg-gray-100 dark:bg-gray-700 rounded-full flex items-center justify-center mx-auto mb-4"><DollarSign className="w-8 h-8 text-gray-400" /></div>
               <h3 className="font-semibold text-gray-900 dark:text-white mb-2">Chưa có tài sản đầu tư</h3>
@@ -191,6 +189,7 @@ export function Investments() {
               <button onClick={() => setShowModal(false)} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg"><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSubmit} className="p-4 space-y-4">
+              <DataFeedback mutationError={mutationError} />
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Tên tài sản</label>
                 <input type="text" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="VD: VNM, BTC, Vàng SJC..." className="w-full px-3 py-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-indigo-500" required />
@@ -216,7 +215,7 @@ export function Investments() {
               </div>
               <div className="flex gap-3 pt-2">
                 <button type="button" onClick={() => setShowModal(false)} className="flex-1 px-4 py-2 border dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 font-medium transition-colors">Hủy</button>
-                <button type="submit" className="flex-1 bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 text-white px-4 py-2 rounded-lg font-medium transition-all">{editingId ? 'Cập nhật' : 'Thêm mới'}</button>
+                <button type="submit" disabled={isSaving} className="flex-1 bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 text-white px-4 py-2 rounded-lg font-medium transition-all disabled:opacity-50">{editingId ? 'Cập nhật' : 'Thêm mới'}</button>
               </div>
             </form>
           </div>

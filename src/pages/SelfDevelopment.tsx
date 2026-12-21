@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData';
 import { Activity, Habit, Goal } from '../types';
-import { Plus, Trash2, X, Flame, Calendar, CheckCircle2, Edit2, TrendingUp, Activity as ActivityIcon } from 'lucide-react';
-import { format, subDays, differenceInDays } from 'date-fns';
+import { Plus, Trash2, X, Flame, Calendar, CheckCircle2, Edit2, Activity as ActivityIcon } from 'lucide-react';
+import { format, subDays } from 'date-fns';
 import { vi } from 'date-fns/locale';
-import { BarChart, Bar, ResponsiveContainer, Tooltip, Cell } from 'recharts';
+import { BarChart, Bar, ResponsiveContainer, Tooltip } from 'recharts';
+import { getLocalDateString, getDaysFromNow, calendarDate, todayDate, calculateStreak } from '../utils/date';
+import { DataFeedback } from '../components/DataFeedback';
 
 const activityPresets = [
   { name: 'Chạy bộ', icon: '🏃', color: '#ef4444', unit: 'km', targetPerDay: 5 },
@@ -27,9 +29,9 @@ const goalCategories = ['Sự nghiệp', 'Học tập', 'Sức khỏe', 'Mối q
 
 export function SelfDevelopment() {
   const { user } = useApp();
-  const { data: activities = [], isLoading: loadA, addRecord: addAct, updateRecord: updateAct, deleteRecord: delAct } = useTableData<Activity>('activities');
-  const { data: habits = [], isLoading: loadH, addRecord: addHab, updateRecord: updateHab, deleteRecord: delHab } = useTableData<Habit>('habits');
-  const { data: goals = [], isLoading: loadG, addRecord: addGoal, updateRecord: updateGoal, deleteRecord: delGoal } = useTableData<Goal>('goals');
+  const { data: activities = [], isLoading: loadA, addRecord: addAct, updateRecord: updateAct, deleteRecord: delAct, error: activityError, mutationError: activityMutationError, refetch: retryActivities, isSaving: savingActivity } = useTableData<Activity>('activities');
+  const { data: habits = [], isLoading: loadH, addRecord: addHab, updateRecord: updateHab, deleteRecord: delHab, error: habitError, mutationError: habitMutationError, refetch: retryHabits, isSaving: savingHabit } = useTableData<Habit>('habits');
+  const { data: goals = [], isLoading: loadG, addRecord: addGoal, updateRecord: updateGoal, deleteRecord: delGoal, error: goalError, mutationError: goalMutationError, refetch: retryGoals, isSaving: savingGoal } = useTableData<Goal>('goals');
   
   const isLoading = loadA || loadH || loadG;
 
@@ -41,57 +43,34 @@ export function SelfDevelopment() {
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
 
   const [showLogModal, setShowLogModal] = useState<string | null>(null);
-  const [logDate, setLogDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [logDate, setLogDate] = useState(getLocalDateString());
   const [logValue, setLogValue] = useState('');
   const [logNote, setLogNote] = useState('');
 
   const [activityForm, setActivityForm] = useState({ name: '', icon: '🏃', color: '#ef4444', unit: 'km', targetPerDay: 5 });
   const [habitForm, setHabitForm] = useState({ name: '', icon: '🎯', color: '#6366f1', frequency: 'daily' as 'daily' | 'weekly' });
-  const [goalForm, setGoalForm] = useState({ title: '', category: 'Cá nhân', deadline: format(new Date(Date.now() + 90 * 24 * 60 * 60 * 1000), 'yyyy-MM-dd'), milestones: '' });
+  const [goalForm, setGoalForm] = useState({ title: '', category: 'Cá nhân', deadline: calendarDate(getDaysFromNow(90)), milestones: '' });
 
-  const today = new Date();
+  const today = todayDate();
   const todayStr = format(today, 'yyyy-MM-dd');
   const last7Days = Array.from({ length: 7 }, (_, i) => subDays(today, 6 - i)).reverse(); // Reverse để ngày cũ bên trái, mới bên phải
 
-  // Hàm tính Chuỗi ngày liên tiếp (Streak)
-  const getStreak = (dates: string[]) => {
-    if (!dates || dates.length === 0) return 0;
-    const sorted = [...new Set(dates)].sort().reverse();
-    let streak = 0;
-    let current = new Date();
-    const todayS = format(current, 'yyyy-MM-dd');
-    const yesterdayS = format(subDays(current, 1), 'yyyy-MM-dd');
-    
-    if (!sorted.includes(todayS) && !sorted.includes(yesterdayS)) return 0;
-    
-    let checkDate = sorted.includes(todayS) ? current : subDays(current, 1);
-    while (true) {
-      if (sorted.includes(format(checkDate, 'yyyy-MM-dd'))) {
-        streak++;
-        checkDate = subDays(checkDate, 1);
-      } else break;
-    }
-    return streak;
-  };
+  const getStreak = calculateStreak;
 
-  const handleAddActivity = (e: React.FormEvent) => { e.preventDefault(); addAct({ ...activityForm, userId: user?.id, logs: [] }); setShowActivityModal(false); };
-  const handleAddHabit = (e: React.FormEvent) => { e.preventDefault(); addHab({ ...habitForm, userId: user?.id, completedDates: [], streak: 0 }); setShowHabitModal(false); };
-  const handleAddGoal = (e: React.FormEvent) => { 
-    e.preventDefault(); 
+  const handleAddActivity = async (e: React.FormEvent) => { e.preventDefault(); if (await addAct({ ...activityForm, userId: user?.id, logs: [] })) setShowActivityModal(false); };
+  const handleAddHabit = async (e: React.FormEvent) => { e.preventDefault(); if (await addHab({ ...habitForm, userId: user?.id, completedDates: [], streak: 0 })) setShowHabitModal(false); };
+  const handleAddGoal = async (e: React.FormEvent) => {
+    e.preventDefault();
     const mlList = goalForm.milestones.split('\n').filter(m => m.trim()).map((title, i) => ({ id: `m-${Date.now()}-${i}`, title: title.trim(), completed: false }));
+    let saved = false;
     if (editingGoalId) {
       const existingGoal = goals.find(g => g.id === editingGoalId);
-      const updatedMilestones = mlList.map(newM => {
-        const existingM = existingGoal?.milestones.find(m => m.title === newM.title);
-        return existingM ? existingM : newM;
-      });
-      updateGoal({ id: editingGoalId, data: { title: goalForm.title, category: goalForm.category, deadline: goalForm.deadline, milestones: updatedMilestones } });
+      const updatedMilestones = mlList.map(newM => existingGoal?.milestones.find(m => m.title === newM.title) || newM);
+      saved = await updateGoal({ id: editingGoalId, data: { title: goalForm.title, category: goalForm.category, deadline: goalForm.deadline, milestones: updatedMilestones } });
     } else {
-      addGoal({ title: goalForm.title, category: goalForm.category, deadline: goalForm.deadline, milestones: mlList, userId: user?.id }); 
+      saved = await addGoal({ title: goalForm.title, category: goalForm.category, deadline: goalForm.deadline, milestones: mlList, userId: user?.id });
     }
-    setGoalForm({ title: '', category: 'Cá nhân', deadline: format(new Date(Date.now() + 90 * 24 * 60 * 60 * 1000), 'yyyy-MM-dd'), milestones: '' });
-    setEditingGoalId(null);
-    setShowGoalModal(false); 
+    if (saved) { setGoalForm({ title: '', category: 'Cá nhân', deadline: calendarDate(getDaysFromNow(90)), milestones: '' }); setEditingGoalId(null); setShowGoalModal(false); }
   };
 
   const handleEditGoal = (goal: Goal) => {
@@ -100,7 +79,7 @@ export function SelfDevelopment() {
     setShowGoalModal(true);
   };
 
-  const handleLog = () => {
+  const handleLog = async () => {
     if (showLogModal && logValue) {
       const activity = activities.find(a => a.id === showLogModal);
       if (activity) {
@@ -111,9 +90,8 @@ export function SelfDevelopment() {
           if (val === 0) newLogs.splice(existingIdx, 1);
           else newLogs[existingIdx] = { ...newLogs[existingIdx], value: val, note: logNote };
         } else if (val > 0) newLogs.push({ date: logDate, value: val, note: logNote });
-        updateAct({ id: showLogModal, data: { logs: newLogs } });
+        if (await updateAct({ id: showLogModal, data: { logs: newLogs } })) { setShowLogModal(null); setLogValue(''); setLogNote(''); }
       }
-      setShowLogModal(null); setLogValue(''); setLogNote('');
     }
   };
 
@@ -145,6 +123,7 @@ export function SelfDevelopment() {
 
   return (
     <div className="p-4 md:p-6 space-y-6">
+      <DataFeedback error={activityError || habitError || goalError} mutationError={activityMutationError || habitMutationError || goalMutationError} onRetry={() => { if (activityError) retryActivities(); if (habitError) retryHabits(); if (goalError) retryGoals(); }} />
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div><h1 className="text-2xl font-bold text-gray-900 dark:text-white">🌱 Phát triển bản thân</h1></div>
       </div>
@@ -222,7 +201,7 @@ export function SelfDevelopment() {
                   <div className="px-4 pt-3 h-[70px] flex-1">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={chartData}>
-                        <Tooltip cursor={{fill: 'transparent'}} contentStyle={{ fontSize: '12px', padding: '4px' }} formatter={(val: number) => [`${val} ${act.unit}`, act.name]} />
+                        <Tooltip cursor={{fill: 'transparent'}} contentStyle={{ fontSize: '12px', padding: '4px' }} formatter={(val) => [`${val ?? 0} ${act.unit}`, act.name]} />
                         <Bar dataKey="value" fill={act.color} radius={[3,3,0,0]} />
                       </BarChart>
                     </ResponsiveContainer>
@@ -238,7 +217,7 @@ export function SelfDevelopment() {
       {/* --- TAB MỤC TIÊU GIỮ NGUYÊN NHƯ CŨ --- */}
       {activeTab === 'goals' && (
         <div className="space-y-4">
-          <div className="flex justify-end"><button onClick={() => { setGoalForm({ title: '', category: 'Cá nhân', deadline: format(new Date(Date.now() + 90 * 24 * 60 * 60 * 1000), 'yyyy-MM-dd'), milestones: '' }); setEditingGoalId(null); setShowGoalModal(true); }} className="flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white px-5 py-2.5 rounded-xl font-medium"><Plus className="w-5 h-5" /> Tạo mục tiêu</button></div>
+          <div className="flex justify-end"><button onClick={() => { setGoalForm({ title: '', category: 'Cá nhân', deadline: calendarDate(getDaysFromNow(90)), milestones: '' }); setEditingGoalId(null); setShowGoalModal(true); }} className="flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white px-5 py-2.5 rounded-xl font-medium"><Plus className="w-5 h-5" /> Tạo mục tiêu</button></div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {goals.map(goal => {
               const progress = goal.milestones.length > 0 ? Math.round((goal.milestones.filter(m => m.completed).length / goal.milestones.length) * 100) : 0;
@@ -271,15 +250,15 @@ export function SelfDevelopment() {
 
       {/* --- MODALS --- */}
       {showGoalModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"><div className="bg-white dark:bg-gray-800 rounded-xl p-5 w-full max-w-md"><div className="flex justify-between mb-4"><h2 className="font-bold text-lg dark:text-white">{editingGoalId ? 'Sửa mục tiêu' : 'Tạo mục tiêu'}</h2><button onClick={() => setShowGoalModal(false)}><X className="w-5 h-5"/></button></div><form onSubmit={handleAddGoal} className="space-y-3"><input type="text" value={goalForm.title} onChange={e => setGoalForm({...goalForm, title: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" required placeholder="Tên mục tiêu *" /><select value={goalForm.category} onChange={e => setGoalForm({...goalForm, category: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white">{goalCategories.map(c => <option key={c} value={c}>{c}</option>)}</select><input type="date" value={goalForm.deadline} onChange={e => setGoalForm({...goalForm, deadline: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" required /><textarea value={goalForm.milestones} onChange={e => setGoalForm({...goalForm, milestones: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" rows={6} placeholder="Các cột mốc (mỗi dòng 1 mốc)&#10;Mốc 1&#10;Mốc 2" /><button type="submit" className="w-full py-3 mt-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg transition-colors">{editingGoalId ? 'Cập nhật mục tiêu' : 'Lưu mục tiêu'}</button></form></div></div>
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"><div className="bg-white dark:bg-gray-800 rounded-xl p-5 w-full max-w-md"><div className="flex justify-between mb-4"><h2 className="font-bold text-lg dark:text-white">{editingGoalId ? 'Sửa mục tiêu' : 'Tạo mục tiêu'}</h2><button onClick={() => setShowGoalModal(false)}><X className="w-5 h-5"/></button></div><form onSubmit={handleAddGoal} className="space-y-3"><DataFeedback mutationError={goalMutationError} /><input type="text" value={goalForm.title} onChange={e => setGoalForm({...goalForm, title: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" required placeholder="Tên mục tiêu *" /><select value={goalForm.category} onChange={e => setGoalForm({...goalForm, category: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white">{goalCategories.map(c => <option key={c} value={c}>{c}</option>)}</select><input type="date" value={goalForm.deadline} onChange={e => setGoalForm({...goalForm, deadline: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" required /><textarea value={goalForm.milestones} onChange={e => setGoalForm({...goalForm, milestones: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" rows={6} placeholder="Các cột mốc (mỗi dòng 1 mốc)&#10;Mốc 1&#10;Mốc 2" /><button type="submit" disabled={savingGoal} className="w-full py-3 mt-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg transition-colors disabled:opacity-50">{editingGoalId ? 'Cập nhật mục tiêu' : 'Lưu mục tiêu'}</button></form></div></div>
       )}
 
       {showHabitModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"><div className="bg-white dark:bg-gray-800 rounded-xl p-5 w-full max-w-md"><div className="flex justify-between mb-4"><h2 className="font-bold text-lg dark:text-white">Tạo thói quen</h2><button onClick={() => setShowHabitModal(false)}><X className="w-5 h-5"/></button></div><div className="mb-4 flex flex-wrap gap-2">{habitPresets.map((p, i) => <button key={i} type="button" onClick={() => addHab({ name: p.name, icon: p.icon, color: p.color, frequency: p.frequency, userId: user?.id, completedDates: [], streak: 0 })} className="px-3 py-1.5 bg-gray-100 rounded-lg text-sm">{p.icon} {p.name}</button>)}</div><form onSubmit={handleAddHabit} className="space-y-3"><input type="text" value={habitForm.name} onChange={e => setHabitForm({...habitForm, name: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" required placeholder="Hoặc tự tạo thói quen *" /><div className="flex gap-2 flex-wrap">{iconOptions.map(icon => <button key={icon} type="button" onClick={() => setHabitForm({ ...habitForm, icon })} className={`w-8 h-8 rounded ${habitForm.icon === icon ? 'bg-indigo-100 ring-2' : 'bg-gray-100'}`}>{icon}</button>)}</div><div className="flex gap-2 flex-wrap">{colorOptions.map(color => <button key={color} type="button" onClick={() => setHabitForm({ ...habitForm, color })} className={`w-6 h-6 rounded-full ${habitForm.color === color ? 'ring-2 ring-offset-2' : ''}`} style={{ backgroundColor: color }} />)}</div><button type="submit" className="w-full py-2 bg-indigo-600 text-white rounded">Lưu thói quen</button></form></div></div>
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"><div className="bg-white dark:bg-gray-800 rounded-xl p-5 w-full max-w-md"><div className="flex justify-between mb-4"><h2 className="font-bold text-lg dark:text-white">Tạo thói quen</h2><button onClick={() => setShowHabitModal(false)}><X className="w-5 h-5"/></button></div><div className="mb-4 flex flex-wrap gap-2">{habitPresets.map((p, i) => <button key={i} type="button" onClick={() => addHab({ name: p.name, icon: p.icon, color: p.color, frequency: p.frequency, userId: user?.id, completedDates: [], streak: 0 })} className="px-3 py-1.5 bg-gray-100 rounded-lg text-sm">{p.icon} {p.name}</button>)}</div><form onSubmit={handleAddHabit} className="space-y-3"><DataFeedback mutationError={habitMutationError} /><input type="text" value={habitForm.name} onChange={e => setHabitForm({...habitForm, name: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" required placeholder="Hoặc tự tạo thói quen *" /><div className="flex gap-2 flex-wrap">{iconOptions.map(icon => <button key={icon} type="button" onClick={() => setHabitForm({ ...habitForm, icon })} className={`w-8 h-8 rounded ${habitForm.icon === icon ? 'bg-indigo-100 ring-2' : 'bg-gray-100'}`}>{icon}</button>)}</div><div className="flex gap-2 flex-wrap">{colorOptions.map(color => <button key={color} type="button" onClick={() => setHabitForm({ ...habitForm, color })} className={`w-6 h-6 rounded-full ${habitForm.color === color ? 'ring-2 ring-offset-2' : ''}`} style={{ backgroundColor: color }} />)}</div><button type="submit" disabled={savingHabit} className="w-full py-2 bg-indigo-600 text-white rounded disabled:opacity-50">Lưu thói quen</button></form></div></div>
       )}
 
       {showActivityModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"><div className="bg-white dark:bg-gray-800 rounded-xl p-5 w-full max-w-md"><div className="flex justify-between mb-4"><h2 className="font-bold text-lg dark:text-white">Tạo hoạt động</h2><button onClick={() => setShowActivityModal(false)}><X className="w-5 h-5"/></button></div><div className="mb-4 flex flex-wrap gap-2">{activityPresets.map((p, i) => <button key={i} type="button" onClick={() => addAct({ name: p.name, icon: p.icon, color: p.color, unit: p.unit, targetPerDay: p.targetPerDay, userId: user?.id, logs: [] })} className="px-3 py-1.5 bg-gray-100 rounded-lg text-sm">{p.icon} {p.name}</button>)}</div><form onSubmit={handleAddActivity} className="space-y-3"><input type="text" value={activityForm.name} onChange={e => setActivityForm({...activityForm, name: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" required placeholder="Hoặc tự tạo tên *" /><div className="grid grid-cols-2 gap-2"><input type="number" value={activityForm.targetPerDay} onChange={e => setActivityForm({...activityForm, targetPerDay: Number(e.target.value)})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" placeholder="Mục tiêu/ngày" /><input type="text" value={activityForm.unit} onChange={e => setActivityForm({...activityForm, unit: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" placeholder="Đơn vị (phút, km...)" /></div><button type="submit" className="w-full py-2 bg-indigo-600 text-white rounded">Lưu hoạt động</button></form></div></div>
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"><div className="bg-white dark:bg-gray-800 rounded-xl p-5 w-full max-w-md"><div className="flex justify-between mb-4"><h2 className="font-bold text-lg dark:text-white">Tạo hoạt động</h2><button onClick={() => setShowActivityModal(false)}><X className="w-5 h-5"/></button></div><div className="mb-4 flex flex-wrap gap-2">{activityPresets.map((p, i) => <button key={i} type="button" onClick={() => addAct({ name: p.name, icon: p.icon, color: p.color, unit: p.unit, targetPerDay: p.targetPerDay, userId: user?.id, logs: [] })} className="px-3 py-1.5 bg-gray-100 rounded-lg text-sm">{p.icon} {p.name}</button>)}</div><form onSubmit={handleAddActivity} className="space-y-3"><DataFeedback mutationError={activityMutationError} /><input type="text" value={activityForm.name} onChange={e => setActivityForm({...activityForm, name: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" required placeholder="Hoặc tự tạo tên *" /><div className="grid grid-cols-2 gap-2"><input type="number" value={activityForm.targetPerDay} onChange={e => setActivityForm({...activityForm, targetPerDay: Number(e.target.value)})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" placeholder="Mục tiêu/ngày" /><input type="text" value={activityForm.unit} onChange={e => setActivityForm({...activityForm, unit: e.target.value})} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" placeholder="Đơn vị (phút, km...)" /></div><button type="submit" disabled={savingActivity} className="w-full py-2 bg-indigo-600 text-white rounded disabled:opacity-50">Lưu hoạt động</button></form></div></div>
       )}
 
       {showLogModal && (() => {
