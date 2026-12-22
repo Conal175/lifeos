@@ -11,7 +11,7 @@ const __dirname = path.dirname(__filename);
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
-  const serverEnv = loadEnv(mode, process.cwd(), ['VITE_', 'AI_', 'SUPABASE_']);
+  const serverEnv = loadEnv(mode, process.cwd(), ['VITE_', 'AI_', 'GEMINI_', 'SUPABASE_']);
   return {
     server: { host: '0.0.0.0', allowedHosts: ['.e2b.app'] },
     preview: { host: '0.0.0.0', allowedHosts: ['.e2b.app'] },

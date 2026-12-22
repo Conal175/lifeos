@@ -12,17 +12,20 @@ const MAX_MESSAGES = 12;
 const MAX_BODY_BYTES = 32 * 1024;
 const RATE_LIMIT = 15;
 const RATE_WINDOW = 60_000;
+const DEFAULT_GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 const rateStore = new Map<string, { count: number; resetAt: number }>();
 const systemPrompt = 'Bạn là trợ lý Life OS, hỗ trợ bằng tiếng Việt. Hãy trả lời ngắn gọn, thực tế, có bước hành động khi phù hợp. Giúp lập kế hoạch, quản lý công việc, thói quen và tài chính cá nhân ở mức tổng quát. Không tự nhận có quyền truy cập dữ liệu cá nhân, không tự thực hiện thao tác trong ứng dụng, không đưa lời khuyên đầu tư/y tế/pháp lý chắc chắn. Nếu thiếu dữ liệu, hãy hỏi thêm thay vì suy đoán.';
 
 function json(status: number, body: Record<string, unknown>, headers?: Record<string, string>): AiResult { return { status, body, headers }; }
 function header(request: AiRequest, name: string): string { const value = request.headers?.[name] ?? request.headers?.[name.toLowerCase()]; return Array.isArray(value) ? value[0] || '' : value || ''; }
 function isObject(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
+function getApiKey(env: AiEnvironment): string | undefined { return env.GEMINI_API_KEY?.trim(); }
 
 function providerUrl(value?: string): string | null {
   try {
-    const url = new URL(value || 'https://api.openai.com/v1/chat/completions');
-    if (url.protocol !== 'https:' || url.username || url.password) return null;
+    const url = new URL(value || DEFAULT_GEMINI_ENDPOINT);
+    if (url.protocol !== 'https:' || url.username || url.password || url.hostname === 'api.openai.com') return null;
     return url.toString();
   } catch { return null; }
 }
@@ -49,7 +52,7 @@ function validateMessages(body: unknown): AiMessage[] | null {
 
 export async function processAiRequest(request: AiRequest, env: AiEnvironment = process.env, fetcher: AiFetcher = fetch, now = Date.now): Promise<AiResult> {
   const method = (request.method || 'GET').toUpperCase();
-  if (method === 'GET') return json(200, { configured: Boolean(env.AI_API_KEY?.trim()) });
+  if (method === 'GET') return json(200, { configured: Boolean(getApiKey(env)) });
   if (method !== 'POST') return json(405, { error: 'Phương thức không được hỗ trợ.', code: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET, POST' });
 
   const token = header(request, 'authorization').match(/^Bearer\s+(.+)$/i)?.[1];
@@ -71,8 +74,8 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
     userId = user.id;
   } catch { return json(503, { error: 'Không thể xác thực phiên đăng nhập lúc này.', code: 'AUTH_UNAVAILABLE' }); }
 
-  const apiKey = env.AI_API_KEY?.trim();
-  if (!apiKey) return json(503, { error: 'AI chưa được cấu hình trên máy chủ. Quản trị viên cần thiết lập AI_API_KEY.', code: 'AI_NOT_CONFIGURED' });
+  const apiKey = getApiKey(env);
+  if (!apiKey) return json(503, { error: 'Gemini chưa được cấu hình trên máy chủ. Quản trị viên cần thiết lập GEMINI_API_KEY.', code: 'AI_NOT_CONFIGURED' });
   const endpoint = providerUrl(env.AI_API_URL);
   if (!endpoint) return json(503, { error: 'Địa chỉ dịch vụ AI không hợp lệ.', code: 'AI_URL_INVALID' });
 
@@ -84,12 +87,15 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
   rateStore.set(userId, current && current.resetAt > time ? { ...current, count: current.count + 1 } : { count: 1, resetAt: time + RATE_WINDOW });
 
   try {
+    const isGemini = new URL(endpoint).hostname === 'generativelanguage.googleapis.com';
     const response = await fetchWithTimeout(fetcher, endpoint, {
       method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: env.AI_MODEL?.trim() || 'gpt-4o-mini', messages: [{ role: 'system', content: systemPrompt }, ...messages], temperature: 0.4, max_tokens: 700, stream: false }),
+      body: JSON.stringify({ model: env.AI_MODEL?.trim() || DEFAULT_GEMINI_MODEL, messages: [{ role: 'system', content: systemPrompt }, ...messages], max_tokens: 2048, stream: false, ...(isGemini ? { reasoning_effort: 'low' } : {}) }),
     }, 25_000);
-    if (response.status === 429) return json(429, { error: 'Dịch vụ AI đang giới hạn yêu cầu. Vui lòng thử lại sau.', code: 'PROVIDER_RATE_LIMITED' });
-    if (!response.ok) return json(502, { error: 'Dịch vụ AI chưa phản hồi thành công. Vui lòng thử lại.', code: 'AI_UNAVAILABLE' });
+    if (response.status === 401 || response.status === 403) return json(503, { error: 'Gemini từ chối khóa API. Vui lòng kiểm tra GEMINI_API_KEY và quyền truy cập Gemini API.', code: 'AI_AUTH_FAILED' });
+    if (response.status === 404) return json(502, { error: 'Model Gemini không khả dụng. Vui lòng kiểm tra AI_MODEL.', code: 'AI_MODEL_UNAVAILABLE' });
+    if (response.status === 429) return json(429, { error: 'Gemini đang giới hạn yêu cầu hoặc tài khoản đã hết quota. Vui lòng kiểm tra hạn mức và thử lại.', code: 'PROVIDER_RATE_LIMITED' });
+    if (!response.ok) return json(502, { error: 'Gemini chưa phản hồi thành công. Vui lòng thử lại.', code: 'AI_UNAVAILABLE' });
     const data = await response.json() as { choices?: Array<{ message?: { content?: unknown } }> };
     const content = data.choices?.[0]?.message?.content;
     const reply = typeof content === 'string' ? content.trim() : Array.isArray(content) ? content.filter(item => isObject(item) && item.type === 'text' && typeof item.text === 'string').map(item => (item as { text: string }).text).join('').trim() : '';

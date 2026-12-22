@@ -45,7 +45,7 @@ describe('AI assistant', () => {
   it('disables sending when the server has no AI key', async () => {
     vi.mocked(getAiStatus).mockResolvedValue({ configured: false });
     render(<Assistant />);
-    expect(await screen.findByRole('status')).toBeTruthy();
+    expect((await screen.findByRole('status')).textContent).toContain('GEMINI_API_KEY');
     enterMessage('Không gửi khi chưa cấu hình');
     expect((screen.getByRole('button', { name: 'Gửi tin nhắn' }) as HTMLButtonElement).disabled).toBe(true);
     expect(sendAiMessage).not.toHaveBeenCalled();

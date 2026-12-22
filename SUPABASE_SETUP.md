@@ -63,13 +63,14 @@ npm run dev
 - Nếu bật xác nhận email, giữ Site URL/Redirect URL của Supabase trùng với domain production đã cấu hình. Không cần thay đổi cấu hình auth khi tiếp tục dùng domain hiện tại.
 - Migration đợt 1 và đợt 2 không được tự động chạy khi deploy frontend. Hãy kiểm tra và áp dụng riêng theo quy trình đã được phê duyệt trước khi dùng lịch sử quỹ/nợ hoặc xuất/nhập JSON.
 
-## 🤖 Trợ lý AI (tùy chọn)
+## 🤖 Trợ lý AI Gemini (tùy chọn)
 
-- Trang **Trợ lý AI** có trong menu và tại `/assistant`; AI chỉ nhận những nội dung bạn chủ động nhập, không tự truy cập dữ liệu cá nhân, không lưu lịch sử chat trong Supabase và không tự thay đổi dữ liệu ứng dụng.
-- Thiết lập `AI_API_KEY` ở **Vercel → Project Settings → Environment Variables** cho môi trường cần dùng; đây là khóa bí mật chỉ ở máy chủ. Không dùng tiền tố `VITE_` và không đưa khóa vào mã nguồn hoặc chat. Có thể đặt `AI_MODEL` (mặc định `gpt-4o-mini`) và `AI_API_URL` (mặc định `https://api.openai.com/v1/chat/completions`). Endpoint tùy chỉnh phải dùng HTTPS và tương thích OpenAI Chat Completions.
-- API kiểm tra phiên Supabase trước khi gọi AI; ở Vercel có thể dùng `SUPABASE_URL` và `SUPABASE_ANON_KEY` (server) hoặc tái sử dụng `VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY` đã cấu hình. Chỉ dùng anon/public key, không dùng service-role key.
+- Trang **Trợ lý AI** có trong menu và tại `/assistant`; Gemini chỉ nhận những nội dung bạn chủ động nhập, không tự truy cập dữ liệu cá nhân, không lưu lịch sử chat trong Supabase và không tự thay đổi dữ liệu ứng dụng.
+- Tạo khóa Gemini tại [Google AI Studio](https://aistudio.google.com/apikey), rồi thiết lập `GEMINI_API_KEY` ở **Vercel → Project Settings → Environment Variables** cho môi trường cần dùng. Chọn **Sensitive/Encrypted**, bật **Production** (và **Preview** nếu cần), lưu rồi **Redeploy** bản production mới nhất. Đây là khóa bí mật chỉ ở máy chủ: không dùng tiền tố `VITE_`, không đưa vào mã nguồn hoặc chat. Không dùng biến `AI_API_KEY` hoặc khóa OpenAI cho cấu hình Gemini.
+- Mặc định dùng model `gemini-3.8-flash` và endpoint Gemini `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`; không cần khóa OpenAI. Có thể đặt `AI_MODEL` để chọn model Gemini khác; `AI_API_URL` chỉ cần khi dùng proxy Gemini HTTPS đáng tin cậy; không dùng endpoint OpenAI. Xem [tài liệu Gemini OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai).
+- API kiểm tra phiên Supabase trước khi gọi Gemini; ở Vercel có thể dùng `SUPABASE_URL` và `SUPABASE_ANON_KEY` (server) hoặc tái sử dụng `VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY` đã cấu hình. Chỉ dùng anon/public key, không dùng service-role key.
 - Với phát triển cục bộ, đặt các biến trên vào `.env.local` (đã được Git ignore), sau đó chạy `npm run dev`. API cùng origin có sẵn tại `/api/ai-chat` trong Vite; trong production Vercel dùng file `api/ai-chat.ts`. Nếu không có khóa, giao diện vẫn hoạt động và hiển thị trạng thái chưa cấu hình; không có phản hồi AI giả.
-- API giới hạn 12 tin nhắn, 2.000 ký tự/tin, 32 KiB request và 15 yêu cầu/phút/tài khoản trên mỗi instance (bộ đếm nằm trong bộ nhớ, không phải quota toàn hệ thống). API không trả về khóa hoặc lỗi chi tiết từ nhà cung cấp. Cần kiểm tra chi phí/giới hạn tài khoản của nhà cung cấp trước khi bật cho nhiều người dùng.
+- API giới hạn 12 tin nhắn, 2.000 ký tự/tin, 32 KiB request và 15 yêu cầu/phút/tài khoản trên mỗi instance (bộ đếm nằm trong bộ nhớ, không phải quota toàn hệ thống). API không trả về khóa hoặc lỗi chi tiết từ nhà cung cấp. Kiểm tra quota và chi phí Gemini trước khi bật cho nhiều người dùng.
 
 ## ✅ Kiểm tra
 
