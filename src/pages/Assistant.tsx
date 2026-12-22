@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Bot, Send, Sparkles, Plus, RotateCcw, ShieldCheck, ListChecks, Wallet, Target, FileText, Settings2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { getAiStatus, sendAiMessage, type ChatMessage } from '../lib/ai';
-import { DEFAULT_GEMINI_MODEL, aiModelName, normalizeAiPreferences } from '../../shared/ai-settings';
+import { getAiStatus, sendAiMessage, type AiContextSummary, type ChatMessage } from '../lib/ai';
+import { DEFAULT_GEMINI_MODEL, aiModelName, normalizeAiDataAccess, normalizeAiPreferences } from '../../shared/ai-settings';
 import { getErrorMessage } from '../utils/errors';
 
 const prompts = [
@@ -14,7 +14,7 @@ const prompts = [
 ];
 
 export function Assistant() {
-  const { user } = useApp();
+  const { user, updateUser } = useApp();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -23,10 +23,16 @@ export function Assistant() {
   const [statusError, setStatusError] = useState('');
   const [defaultModel, setDefaultModel] = useState(DEFAULT_GEMINI_MODEL);
   const [retryable, setRetryable] = useState(false);
+  const [usePersonalData, setUsePersonalData] = useState(true);
+  const [consentBusy, setConsentBusy] = useState(false);
+  const [consentError, setConsentError] = useState('');
+  const [contextSummary, setContextSummary] = useState<AiContextSummary | null>(null);
   const chatRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  const preferences = user?.settings.ai ? normalizeAiPreferences(user.settings.ai) : undefined;
+  const preferences = user?.settings?.ai ? normalizeAiPreferences(user.settings.ai) : undefined;
+  const access = normalizeAiDataAccess(user?.settings?.aiDataAccess);
+  const personalEnabled = access !== 'off' && usePersonalData;
   const activeModel = preferences?.model && preferences.model !== 'default' ? preferences.model : defaultModel;
 
   const checkStatus = async () => {
@@ -36,15 +42,27 @@ export function Assistant() {
   };
 
   useEffect(() => { void checkStatus(); }, []);
+  useEffect(() => { setUsePersonalData(true); setContextSummary(null); setConsentError(''); }, [user?.id]);
   useEffect(() => {
     const chat = chatRef.current;
     if (chat && (messages.length > 0 || loading)) chat.scrollTop = chat.scrollHeight;
   }, [messages, loading]);
 
-  const requestReply = async (history: ChatMessage[]) => {
-    setLoading(true); setError(''); setRetryable(false);
+  const enablePersonalData = async () => {
+    if (!user || consentBusy) return;
+    setConsentBusy(true); setConsentError('');
     try {
-      const reply = preferences ? await sendAiMessage(history, preferences) : await sendAiMessage(history);
+      const saved = await updateUser({ settings: { ...user.settings, aiDataAccess: 'all' } });
+      if (!saved) throw new Error('Không thể lưu quyền đọc dữ liệu. Vui lòng thử lại.');
+      setUsePersonalData(true);
+    } catch (reason) { setConsentError(getErrorMessage(reason) || 'Không thể lưu quyền đọc dữ liệu. Vui lòng thử lại.'); }
+    finally { setConsentBusy(false); }
+  };
+
+  const requestReply = async (history: ChatMessage[]) => {
+    setLoading(true); setError(''); setRetryable(false); setContextSummary(null);
+    try {
+      const reply = personalEnabled ? await sendAiMessage(history, preferences, { includePersonalData: true, onContext: setContextSummary }) : preferences ? await sendAiMessage(history, preferences) : await sendAiMessage(history);
       setMessages([...history, { role: 'assistant', content: reply }]);
     } catch (err) { setError(getErrorMessage(err)); setRetryable(true); }
     finally { setLoading(false); }
@@ -59,7 +77,7 @@ export function Assistant() {
   };
 
   const retry = () => { if (!loading && messages[messages.length - 1]?.role === 'user') void requestReply(messages); };
-  const reset = () => { if (loading) return; setMessages([]); setInput(''); setError(''); setRetryable(false); inputRef.current?.focus(); };
+  const reset = () => { if (loading) return; setMessages([]); setInput(''); setError(''); setRetryable(false); setContextSummary(null); inputRef.current?.focus(); };
 
   return (
     <div className="lifeos-page space-y-6 p-4 sm:p-6 lg:p-8">
@@ -70,7 +88,7 @@ export function Assistant() {
           <div>
             <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-semibold tracking-wide"><Sparkles className="h-3.5 w-3.5" /> TRỢ LÝ CÁ NHÂN</span>
             <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">Một ý tưởng tốt bắt đầu từ một câu hỏi.</h1>
-            <p className="mt-1 max-w-2xl text-sm text-indigo-100">Lập kế hoạch, sắp xếp công việc và tìm góc nhìn mới. AI chỉ nhận nội dung bạn chủ động nhập.</p>
+            <p className="mt-1 max-w-2xl text-sm text-indigo-100">Lập kế hoạch, sắp xếp công việc và tìm góc nhìn mới. {personalEnabled ? 'Bạn đã cho phép AI đọc dữ liệu Life OS để cá nhân hóa kế hoạch.' : 'AI chỉ nhận nội dung bạn chủ động nhập khi chưa bật quyền đọc dữ liệu.'}</p>
           </div>
           <button type="button" onClick={reset} disabled={loading} className="inline-flex items-center justify-center gap-2 self-start rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-sm font-semibold backdrop-blur hover:bg-white/20 disabled:opacity-50"><Plus className="h-4 w-4" /> Cuộc trò chuyện mới</button>
         </div>
@@ -87,7 +105,7 @@ export function Assistant() {
             <Link to="/assistant/settings" aria-label="Cài đặt trợ lý AI" title="Cài đặt trợ lý AI" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600 transition hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-600 dark:text-slate-300 dark:hover:border-indigo-500 dark:hover:text-indigo-300"><Settings2 className="h-4 w-4" /></Link>
           </div>
           <div ref={chatRef} className="h-[400px] space-y-4 overflow-y-auto p-5 sm:h-[460px] lg:h-[500px]" aria-live="polite">
-            {messages.length === 0 && <div className="mx-auto flex h-full min-h-72 max-w-md flex-col items-center justify-center text-center"><div className="mb-4 flex h-16 w-16 items-center justify-center rounded-3xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-white shadow-lg shadow-indigo-500/25"><Sparkles className="h-7 w-7" /></div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Bạn muốn bắt đầu từ đâu?</h3><p className="mt-2 text-sm text-slate-500 dark:text-slate-400">Chọn một gợi ý hoặc nhập câu hỏi của bạn. Trợ lý không tự đọc dữ liệu cá nhân.</p></div>}
+            {messages.length === 0 && <div className="mx-auto flex h-full min-h-72 max-w-md flex-col items-center justify-center text-center"><div className="mb-4 flex h-16 w-16 items-center justify-center rounded-3xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-white shadow-lg shadow-indigo-500/25"><Sparkles className="h-7 w-7" /></div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Bạn muốn bắt đầu từ đâu?</h3><p className="mt-2 text-sm text-slate-500 dark:text-slate-400">{personalEnabled ? 'Chọn một gợi ý hoặc nhập câu hỏi. AI có thể dùng dữ liệu Life OS bạn đã cho phép.' : 'Chọn một gợi ý hoặc nhập câu hỏi của bạn. Trợ lý không tự đọc dữ liệu cá nhân.'}</p></div>}
             {messages.map((message, index) => <div key={`${index}-${message.role}`} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}><div className={`max-w-[90%] whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-6 sm:max-w-[80%] ${message.role === 'user' ? 'rounded-br-md bg-indigo-600 text-white' : 'rounded-bl-md bg-slate-100 text-slate-800 dark:bg-slate-700/70 dark:text-slate-100'}`}>{message.content}</div></div>)}
             {loading && <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400"><span className="h-2 w-2 animate-pulse rounded-full bg-indigo-500" /> Gemini đang suy nghĩ…</div>}
           </div>
@@ -103,7 +121,12 @@ export function Assistant() {
         </section>
 
         <aside className="space-y-4">
-          <div className="lifeos-panel p-5"><div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white"><ShieldCheck className="h-4 w-4 text-emerald-500" /> Quyền riêng tư</div><p className="mt-2 text-sm leading-6 text-slate-500 dark:text-slate-400">Chỉ nội dung bạn nhập và hướng dẫn AI bạn cấu hình được gửi đến dịch vụ AI. Lịch sử chat chỉ tồn tại trong phiên hiện tại và không được lưu vào Supabase.</p></div>
+          <div className="lifeos-panel p-5"><div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white"><ShieldCheck className="h-4 w-4 text-emerald-500" /> Quyền riêng tư</div><p className="mt-2 text-sm leading-6 text-slate-500 dark:text-slate-400">{access === 'off' ? 'Mặc định chỉ gửi nội dung bạn nhập và hướng dẫn AI. Bạn có thể cho phép đọc dữ liệu Life OS để nhận kế hoạch cá nhân hóa.' : access === 'all_including_locked' ? 'Bạn đã cho phép đọc dữ liệu Life OS, bao gồm nhật ký khóa. Có thể tắt quyền trong Cài đặt AI.' : 'Bạn đã cho phép đọc dữ liệu Life OS; nhật ký khóa vẫn không được gửi. Có thể tắt quyền trong Cài đặt AI.'} Lịch sử chat chỉ tồn tại trong phiên hiện tại và không được lưu vào Supabase.</p>
+            {access === 'off' ? <><button type="button" onClick={enablePersonalData} disabled={!user || consentBusy} className="mt-3 inline-flex w-full items-center justify-center rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">{consentBusy ? 'Đang lưu quyền…' : 'Cho phép AI đọc dữ liệu'}</button><p className="mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">Dữ liệu sẽ được gửi tới Gemini khi bạn gửi tin nhắn. Nhật ký khóa không được gửi trừ khi bạn bật riêng trong Cài đặt AI.</p></> : <label className="mt-3 flex items-center justify-between gap-3 text-sm font-medium text-slate-800 dark:text-slate-200"><span>Dùng dữ liệu cho cuộc trò chuyện này</span><input type="checkbox" role="switch" aria-label="Dùng dữ liệu cho cuộc trò chuyện này" checked={usePersonalData} onChange={event => { setUsePersonalData(event.target.checked); setContextSummary(null); }} disabled={loading} className="h-5 w-5 shrink-0 accent-indigo-600" /></label>}
+            {consentError && <p role="alert" className="mt-2 text-xs text-red-700 dark:text-red-300">{consentError}</p>}
+            <Link to="/assistant/settings" className="mt-3 inline-flex text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400">Quản lý quyền trong Cài đặt AI</Link>
+          </div>
+          {contextSummary && <div role="status" className="lifeos-panel p-5 text-sm text-slate-600 dark:text-slate-300"><p className="font-semibold text-slate-900 dark:text-white">Đã dùng dữ liệu Life OS cho phản hồi này</p><p className="mt-1">{contextSummary.categories.length} nhóm có dữ liệu · {contextSummary.records.toLocaleString('vi-VN')} bản ghi đã đọc.</p>{contextSummary.truncated && <p className="mt-1 text-xs">Một số chi tiết được rút gọn; hãy hỏi cụ thể nếu cần dữ liệu cũ hơn.</p>}{contextSummary.incomplete && <p className="mt-1 text-xs">Một nhóm đạt giới hạn đọc; hãy hỏi riêng nhóm đó để tiếp tục.</p>}{contextSummary.unavailable.length > 0 && <p className="mt-1 text-xs">Lịch sử quỹ/nợ chưa có trong cơ sở dữ liệu nếu chưa áp dụng migration tương ứng.</p>}</div>}
         </aside>
       </div>
     </div>

@@ -5,6 +5,8 @@ import { normalizeAiActionResult, validateAiActionRequest, type AiActionRequest,
 export interface ChatMessage { role: 'user' | 'assistant'; content: string }
 export interface AiStatus { configured: boolean; provider?: 'gemini'; model?: string }
 export interface AiDiagnostic extends AiStatus { diagnostic: { status: 'reachable' | 'error' | 'not_configured' | 'not_tested'; generationTested: boolean; code?: string; httpStatus?: number; message?: string } }
+export interface AiContextSummary { categories: string[]; records: number; scanned: number; truncated: boolean; incomplete: boolean; lockedJournal: 'excluded' | 'included'; unavailable: string[] }
+interface ChatOptions { includePersonalData?: boolean; onContext?: (summary: AiContextSummary) => void }
 
 async function readResponse(response: Response) {
   const contentType = response.headers.get('content-type') || '';
@@ -62,16 +64,18 @@ export async function checkAiModel(model = 'default'): Promise<AiDiagnostic> {
   return data as AiDiagnostic;
 }
 
-export async function sendAiMessage(messages: ChatMessage[], preferences?: AiPreferences): Promise<string> {
+export async function sendAiMessage(messages: ChatMessage[], preferences?: AiPreferences, options?: ChatOptions): Promise<string> {
   const session = await getSession();
   if (!session?.access_token) throw new Error('Bạn cần đăng nhập để sử dụng trợ lý AI.');
   const settings = preferences === undefined ? undefined : validateAiPreferences(preferences);
   if (preferences !== undefined && !settings) throw new Error('Cài đặt AI không hợp lệ. Vui lòng kiểm tra model và hướng dẫn tùy chỉnh.');
   const data = await requestApi({
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${session.access_token}` },
-    body: JSON.stringify({ messages: messages.slice(-12), ...(settings ? { settings } : {}) }),
+    body: JSON.stringify({ messages: messages.slice(-12), ...(settings ? { settings } : {}), ...(options?.includePersonalData ? { includePersonalData: true } : {}) }),
   }, 55_000);
   if (typeof data?.reply !== 'string' || !data.reply.trim()) throw new Error('Trợ lý AI không trả về nội dung hợp lệ. Vui lòng thử lại.');
+  const context = data.context;
+  if (options?.includePersonalData && context && Array.isArray(context.categories) && Array.isArray(context.unavailable) && typeof context.records === 'number' && typeof context.scanned === 'number' && typeof context.truncated === 'boolean' && typeof context.incomplete === 'boolean' && ['excluded', 'included'].includes(context.lockedJournal)) options.onContext?.(context as AiContextSummary);
   return data.reply.trim();
 }
 

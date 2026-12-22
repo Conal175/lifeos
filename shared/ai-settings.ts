@@ -14,6 +14,11 @@ export type AiTone = 'friendly' | 'professional' | 'direct';
 export type AiResponseLength = 'short' | 'balanced' | 'detailed';
 export type AiLanguage = 'vi' | 'en' | 'auto';
 export type AiThinking = 'auto' | 'minimal' | 'low' | 'medium' | 'high';
+export type AiDataAccess = 'off' | 'all' | 'all_including_locked';
+
+export function normalizeAiDataAccess(value: unknown): AiDataAccess {
+  return value === 'all' || value === 'all_including_locked' ? value : 'off';
+}
 
 export interface AiPreferences {
   model: string;

@@ -1,5 +1,5 @@
 // Type definitions for the application
-import type { AiPreferences } from '../../shared/ai-settings';
+import type { AiDataAccess, AiPreferences } from '../../shared/ai-settings';
 
 export interface User {
   id: string;
@@ -17,6 +17,7 @@ export interface User {
     currency: string;
     fiscalYearStart: number;
     ai?: AiPreferences;
+    aiDataAccess?: AiDataAccess;
   };
   hasSeenDemo?: boolean; // Flag to track if user has seen demo data
 }

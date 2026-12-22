@@ -50,6 +50,12 @@ describe('Life OS backup parsing', () => {
     expect(() => parseBackup(backup({}, { settings: { ai: { customInstructions: 'x'.repeat(1001) } } }))).toThrow('AI');
   });
 
+  it('does not restore personal-data consent from a backup', () => {
+    const result = parseBackup(backup({}, { settings: { theme: 'dark', aiDataAccess: 'all_including_locked' } }));
+    expect(result.backup.profile?.settings).toEqual({ theme: 'dark' });
+    expect(JSON.stringify(result.backup)).not.toContain('all_including_locked');
+  });
+
   it('accepts an explicitly empty backup', () => {
     expect(parseBackup(backup({})).total).toBe(0);
     expect(parseBackup(backup({ notes: [] })).counts.notes).toBe(0);

@@ -267,6 +267,18 @@ describe('phase 2 PostgreSQL backup', () => {
     await expect(importBackup({}, { settings: { ai: { ...ai, customInstructions: 'x'.repeat(1001) } } }, true)).rejects.toThrow(/hướng dẫn/i);
   });
 
+  it('does not enable AI data access from a backup or overwrite existing consent', async () => {
+    await resetBackup();
+    const profile = { settings: { theme: 'dark', aiDataAccess: 'all_including_locked' } };
+    await importBackup({}, profile, true);
+    let saved = await scalar('SELECT settings FROM public.profiles WHERE id=$1', [user]) as any;
+    expect(saved.aiDataAccess).toBeUndefined();
+    await db.query(`UPDATE public.profiles SET settings = settings || '{"aiDataAccess":"all"}'::jsonb WHERE id=$1`, [user]);
+    await importBackup({}, profile, true);
+    saved = await scalar('SELECT settings FROM public.profiles WHERE id=$1', [user]) as any;
+    expect(saved.aiDataAccess).toBe('all');
+  });
+
   it('rejects unauthenticated export and import', async () => {
     await resetBackup();
     await db.query("SELECT set_config('request.jwt.claim.sub','',false)");

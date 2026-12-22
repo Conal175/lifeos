@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Bot, Brain, CheckCircle2, ChevronRight, Feather, Gauge, Info, LoaderCircle, RotateCcw, Save, Settings2, ShieldCheck, Sparkles, WandSparkles, Zap } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { checkAiModel, getAiStatus, type AiDiagnostic, type AiStatus } from '../lib/ai';
-import { AI_LANGUAGES, AI_LENGTHS, AI_MODELS, AI_THINKING, AI_TONES, DEFAULT_AI_PREFERENCES, DEFAULT_GEMINI_MODEL, MAX_AI_INSTRUCTIONS, aiModelName, aiThinkingOptions, isKnownAiModel, normalizeAiModel, normalizeAiPreferences, sameAiPreferences, validateAiPreferences, type AiPreferences } from '../../shared/ai-settings';
+import { AI_LANGUAGES, AI_LENGTHS, AI_MODELS, AI_THINKING, AI_TONES, DEFAULT_AI_PREFERENCES, DEFAULT_GEMINI_MODEL, MAX_AI_INSTRUCTIONS, aiModelName, aiThinkingOptions, isKnownAiModel, normalizeAiDataAccess, normalizeAiModel, normalizeAiPreferences, sameAiPreferences, validateAiPreferences, type AiDataAccess, type AiPreferences } from '../../shared/ai-settings';
 import { getErrorMessage } from '../utils/errors';
 
 const modelIcons = { 'gemini-3.5-flash-lite': Zap, 'gemini-3.8-flash': Brain, 'gemini-3.6-flash': Gauge, 'gemini-helium': Sparkles, 'gemini-2.5-flash-lite': Feather, 'gemini-4-neon': Brain };
@@ -13,8 +13,11 @@ function modelIcon(model: string) { return modelIcons[model as keyof typeof mode
 export function AiSettings() {
   const { user, updateUser } = useApp();
   const savedKey = JSON.stringify(normalizeAiPreferences(user?.settings.ai));
+  const savedAccess = normalizeAiDataAccess(user?.settings.aiDataAccess);
   const [draft, setDraft] = useState<AiPreferences>(() => normalizeAiPreferences(user?.settings.ai));
   const [baseline, setBaseline] = useState<AiPreferences>(() => normalizeAiPreferences(user?.settings.ai));
+  const [access, setAccess] = useState<AiDataAccess>(savedAccess);
+  const [baselineAccess, setBaselineAccess] = useState<AiDataAccess>(savedAccess);
   const [customModel, setCustomModel] = useState(() => {
     const model = normalizeAiPreferences(user?.settings.ai).model;
     return model !== 'default' && !isKnownAiModel(model) ? model : '';
@@ -33,10 +36,10 @@ export function AiSettings() {
 
   useEffect(() => {
     const saved = normalizeAiPreferences(user?.settings.ai);
-    setDraft(saved); setBaseline(saved);
+    setDraft(saved); setBaseline(saved); setAccess(savedAccess); setBaselineAccess(savedAccess);
     const custom = saved.model !== 'default' && !isKnownAiModel(saved.model);
     setCustomMode(custom); if (custom) setCustomModel(saved.model);
-  }, [user?.id, savedKey]);
+  }, [user?.id, savedKey, savedAccess]);
 
   useEffect(() => {
     let active = true;
@@ -52,13 +55,15 @@ export function AiSettings() {
   const customSelected = customMode;
   const modelValid = draft.model === 'default' || Boolean(normalizeAiModel(draft.model));
   const thinkingOptions = aiThinkingOptions(effectiveModel);
-  const dirty = !sameAiPreferences(draft, baseline);
+  const dirty = !sameAiPreferences(draft, baseline) || access !== baselineAccess;
   const selectedModel = AI_MODELS.find(option => option.id === draft.model);
   const selectedName = aiModelName(draft.model, status?.model || DEFAULT_GEMINI_MODEL);
 
   const change = <K extends keyof AiPreferences>(key: K, value: AiPreferences[K]) => {
     setDraft(current => ({ ...current, [key]: value })); setError(''); setSuccess('');
   };
+
+  const changeAccess = (value: AiDataAccess) => { setAccess(value); setError(''); setSuccess(''); };
 
   const chooseModel = (model: string) => {
     setCustomMode(model === 'custom');
@@ -80,10 +85,10 @@ export function AiSettings() {
     if (validated.thinking !== 'auto' && !aiThinkingOptions(validated.model === 'default' ? status?.model || DEFAULT_GEMINI_MODEL : validated.model).includes(validated.thinking)) { setError('Mức suy luận này không được model đã chọn hỗ trợ.'); return; }
     setSaving(true); setError(''); setSuccess('');
     try {
-      const saved = await updateUser({ settings: { ...user.settings, ai: validated } });
+      const saved = await updateUser({ settings: { ...user.settings, ai: validated, ...(access !== 'off' || user.settings.aiDataAccess !== undefined ? { aiDataAccess: access } : {}) } });
       if (!saved) throw new Error('Không thể lưu cài đặt AI. Vui lòng thử lại.');
       const custom = validated.model !== 'default' && !isKnownAiModel(validated.model);
-      setDraft(validated); setBaseline(validated); setCustomMode(custom); if (custom) setCustomModel(validated.model); setSuccess('Đã lưu cài đặt AI cho tài khoản của bạn.');
+      setDraft(validated); setBaseline(validated); setBaselineAccess(access); setCustomMode(custom); if (custom) setCustomModel(validated.model); setSuccess('Đã lưu cài đặt AI cho tài khoản của bạn.');
     } catch (reason) { setError(getErrorMessage(reason) || 'Không thể lưu cài đặt AI. Vui lòng thử lại.'); }
     finally { setSaving(false); }
   };
@@ -112,7 +117,7 @@ export function AiSettings() {
           <div>
             <Link to="/assistant" className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-100 hover:text-white"><ArrowLeft className="h-3.5 w-3.5" /> Trợ lý AI <ChevronRight className="h-3 w-3" /> Cài đặt</Link>
             <h1 className="mt-4 text-3xl font-bold tracking-tight sm:text-4xl">Cài đặt trợ lý AI</h1>
-            <p className="mt-2 max-w-2xl text-sm text-indigo-100 sm:text-base">Chọn model Gemini và điều chỉnh cách trợ lý trả lời. Tùy chọn được lưu riêng cho tài khoản của bạn.</p>
+            <p className="mt-2 max-w-2xl text-sm text-indigo-100 sm:text-base">Chọn model Gemini, điều chỉnh cách trợ lý trả lời và quản lý quyền đọc dữ liệu. Tùy chọn được lưu riêng cho tài khoản của bạn.</p>
           </div>
           <div className="inline-flex items-center gap-2 self-start rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-sm font-semibold"><Settings2 className="h-4 w-4" /> Gemini</div>
         </div>
@@ -120,6 +125,14 @@ export function AiSettings() {
 
       <form onSubmit={save} className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-6">
+          <section className="lifeos-panel p-5 sm:p-6" aria-labelledby="ai-access-heading">
+            <h2 id="ai-access-heading" className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-white"><ShieldCheck className="h-5 w-5 text-emerald-500" /> Quyền đọc dữ liệu Life OS</h2>
+            <p className="mt-1 text-sm leading-6 text-slate-500 dark:text-slate-400">Mặc định tắt. Khi bật, AI có thể đọc dữ liệu của tài khoản bạn khi bạn gửi tin nhắn: công việc, lịch, mục tiêu, thói quen, hoạt động, ghi chú, nhật ký không khóa, tài chính, quỹ, đầu tư và thông báo. Dữ liệu liên quan được gửi tới Gemini; AI không tự lưu hay thay đổi dữ liệu.</p>
+            <label className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><span><span className="block text-sm font-semibold text-slate-900 dark:text-white">Cho phép AI đọc dữ liệu Life OS</span><span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">Chỉ áp dụng cho tài khoản hiện tại và có thể tắt bất kỳ lúc nào.</span></span><input type="checkbox" role="switch" aria-label="Cho phép AI đọc dữ liệu Life OS" checked={access !== 'off'} onChange={event => changeAccess(event.target.checked ? 'all' : 'off')} className="h-5 w-5 shrink-0 accent-indigo-600" /></label>
+            <label className={`mt-3 flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700 ${access === 'off' ? 'opacity-60' : ''}`}><span><span className="block text-sm font-semibold text-slate-900 dark:text-white">Bao gồm nhật ký khóa</span><span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">Mặc định không gửi. Chỉ bật nếu bạn muốn AI đọc cả nội dung nhật ký đã khóa.</span></span><input type="checkbox" role="switch" aria-label="Bao gồm nhật ký khóa" checked={access === 'all_including_locked'} disabled={access === 'off'} onChange={event => changeAccess(event.target.checked ? 'all_including_locked' : 'all')} className="h-5 w-5 shrink-0 accent-indigo-600" /></label>
+            <p className="mt-3 text-xs leading-5 text-slate-500 dark:text-slate-400">Quyền chỉ có hiệu lực sau khi bạn lưu. “Khôi phục mặc định” bên dưới chỉ đặt lại model và phong cách, không thay đổi quyền đọc.</p>
+          </section>
+
           <section className="lifeos-panel p-5 sm:p-6" aria-labelledby="ai-model-heading">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><h2 id="ai-model-heading" className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-white"><Bot className="h-5 w-5 text-indigo-500" /> Chọn model</h2><p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Model được dùng cho tin nhắn mới. Quyền truy cập và quota phụ thuộc dự án Google.</p></div>
@@ -185,8 +198,8 @@ export function AiSettings() {
 
         <aside className="space-y-4 xl:sticky xl:top-24">
           <section className="lifeos-panel p-5"><h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white"><Sparkles className="h-4 w-4 text-indigo-500" /> Tóm tắt cấu hình</h2><dl className="mt-4 space-y-3 text-sm"><div className="flex items-start justify-between gap-3"><dt className="text-slate-500 dark:text-slate-400">Model</dt><dd className="text-right font-medium text-slate-900 dark:text-white">{selectedName || 'Chưa chọn'}</dd></div><div className="flex items-start justify-between gap-3"><dt className="text-slate-500 dark:text-slate-400">Giọng điệu</dt><dd className="text-right font-medium text-slate-900 dark:text-white">{AI_TONES.find(option => option.value === draft.tone)?.label}</dd></div><div className="flex items-start justify-between gap-3"><dt className="text-slate-500 dark:text-slate-400">Độ dài</dt><dd className="text-right font-medium text-slate-900 dark:text-white">{AI_LENGTHS.find(option => option.value === draft.responseLength)?.label}</dd></div><div className="flex items-start justify-between gap-3"><dt className="text-slate-500 dark:text-slate-400">Ngôn ngữ</dt><dd className="text-right font-medium text-slate-900 dark:text-white">{AI_LANGUAGES.find(option => option.value === draft.language)?.label}</dd></div></dl><p className="mt-4 text-xs leading-5 text-slate-500 dark:text-slate-400">Áp dụng cho tin nhắn mới; không thay đổi lịch sử chat hiện tại.</p>{selectedModel?.access === 'Chỉ Paid tier' && <p className="mt-3 rounded-lg bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">Model này không có Free tier. Kiểm tra thanh toán và quota trước khi dùng.</p>}</section>
-          <section className="lifeos-panel p-5"><h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white"><ShieldCheck className="h-4 w-4 text-emerald-500" /> Quyền riêng tư</h2><p className="mt-2 text-sm leading-6 text-slate-500 dark:text-slate-400">Cài đặt được lưu trong hồ sơ Supabase của bạn. Khóa Gemini vẫn chỉ nằm trên máy chủ; trang này không yêu cầu hoặc lưu khóa API.</p><p className="mt-3 text-xs text-slate-500 dark:text-slate-400">{statusError || (status?.configured === false ? 'Gemini chưa được cấu hình trên máy chủ.' : status?.configured ? 'Gemini đã được cấu hình trên máy chủ.' : 'Đang kiểm tra cấu hình Gemini…')}</p></section>
-          <section className="lifeos-panel space-y-3 p-5"><div className="flex items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-200"><span className={`h-2 w-2 rounded-full ${dirty ? 'bg-amber-500' : 'bg-emerald-500'}`} />{dirty ? 'Có thay đổi chưa lưu' : user?.settings.ai ? 'Đã lưu cho tài khoản' : 'Đang dùng mặc định'}</div>{error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200">{error}</p>}{success && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200">{success}</p>}<button type="submit" disabled={!user || saving || !dirty || !modelValid} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">{saving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{saving ? 'Đang lưu…' : 'Lưu cài đặt AI'}</button><button type="button" onClick={reset} disabled={saving || sameAiPreferences(draft, DEFAULT_AI_PREFERENCES)} className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-indigo-300 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:text-indigo-300"><RotateCcw className="h-4 w-4" /> Khôi phục mặc định</button></section>
+          <section className="lifeos-panel p-5"><h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white"><ShieldCheck className="h-4 w-4 text-emerald-500" /> Quyền riêng tư</h2><p className="mt-2 text-sm leading-6 text-slate-500 dark:text-slate-400">Cài đặt được lưu trong hồ sơ Supabase của bạn. Khóa Gemini vẫn chỉ nằm trên máy chủ; trang này không yêu cầu hoặc lưu khóa API. Quyền đọc chỉ áp dụng cho trợ lý chat, không tự mở rộng các nút Hỏi AI theo trang.</p><p className="mt-3 text-xs text-slate-500 dark:text-slate-400">{statusError || (status?.configured === false ? 'Gemini chưa được cấu hình trên máy chủ.' : status?.configured ? 'Gemini đã được cấu hình trên máy chủ.' : 'Đang kiểm tra cấu hình Gemini…')}</p></section>
+          <section className="lifeos-panel space-y-3 p-5"><div className="flex items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-200"><span className={`h-2 w-2 rounded-full ${dirty ? 'bg-amber-500' : 'bg-emerald-500'}`} />{dirty ? 'Có thay đổi chưa lưu' : user?.settings.ai || user?.settings.aiDataAccess !== undefined ? 'Đã lưu cho tài khoản' : 'Đang dùng mặc định'}</div>{error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200">{error}</p>}{success && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200">{success}</p>}<button type="submit" disabled={!user || saving || !dirty || !modelValid} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">{saving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{saving ? 'Đang lưu…' : 'Lưu cài đặt AI'}</button><button type="button" onClick={reset} disabled={saving || sameAiPreferences(draft, DEFAULT_AI_PREFERENCES)} className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-indigo-300 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:text-indigo-300"><RotateCcw className="h-4 w-4" /> Khôi phục mặc định</button></section>
         </aside>
       </form>
     </div>

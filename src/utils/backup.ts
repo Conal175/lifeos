@@ -117,6 +117,7 @@ function normalizeProfile(value: unknown): BackupProfile | undefined {
     if (settings.currency !== undefined && settings.currency !== null) { if (typeof settings.currency !== 'string' || settings.currency.length > 10) fail('Tiền tệ không hợp lệ.'); profile.settings.currency = settings.currency; }
     if (settings.fiscalYearStart !== undefined && settings.fiscalYearStart !== null) { if (!Number.isInteger(settings.fiscalYearStart) || Number(settings.fiscalYearStart) < 1 || Number(settings.fiscalYearStart) > 12) fail('Tháng bắt đầu năm tài chính không hợp lệ.'); profile.settings.fiscalYearStart = Number(settings.fiscalYearStart); }
     if (settings.ai !== undefined && settings.ai !== null) { const ai = validateAiPreferences(settings.ai); if (!ai) fail('Cài đặt AI trong bản sao lưu không hợp lệ.'); profile.settings.ai = ai; }
+    // aiDataAccess is intentionally not restored: consent must be granted again in the current account.
     if (Object.keys(profile.settings).length === 0) delete profile.settings;
   }
   return Object.keys(profile).length ? profile : undefined;

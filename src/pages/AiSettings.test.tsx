@@ -75,6 +75,33 @@ describe('AI settings', () => {
     expect((screen.getByRole('button', { name: 'Lưu cài đặt AI' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('keeps data access off by default and saves locked journal only as a separate explicit choice', async () => {
+    page();
+    const access = screen.getByRole('switch', { name: 'Cho phép AI đọc dữ liệu Life OS' }) as HTMLInputElement;
+    const locked = screen.getByRole('switch', { name: 'Bao gồm nhật ký khóa' }) as HTMLInputElement;
+    expect(access.checked).toBe(false); expect(locked.checked).toBe(false); expect(locked.disabled).toBe(true);
+    fireEvent.click(access);
+    expect(locked.disabled).toBe(false); expect(locked.checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cài đặt AI' }));
+    await screen.findByText('Đã lưu cài đặt AI cho tài khoản của bạn.');
+    expect(app.updateUser).toHaveBeenLastCalledWith({ settings: { ...baseUser.settings, ai: DEFAULT_AI_PREFERENCES, aiDataAccess: 'all' } });
+    fireEvent.click(locked);
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cài đặt AI' }));
+    await waitFor(() => expect(app.updateUser).toHaveBeenLastCalledWith({ settings: { ...baseUser.settings, ai: DEFAULT_AI_PREFERENCES, aiDataAccess: 'all_including_locked' } }));
+  });
+
+  it('revokes data access explicitly and preserves it when resetting model preferences', async () => {
+    app.user = { ...baseUser, settings: { ...baseUser.settings, aiDataAccess: 'all_including_locked', ai: { ...DEFAULT_AI_PREFERENCES, model: 'gemini-helium' } } };
+    page();
+    expect((screen.getByRole('switch', { name: 'Bao gồm nhật ký khóa' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Khôi phục mặc định' }));
+    expect((screen.getByRole('switch', { name: 'Cho phép AI đọc dữ liệu Life OS' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole('switch', { name: 'Cho phép AI đọc dữ liệu Life OS' }));
+    expect((screen.getByRole('switch', { name: 'Bao gồm nhật ký khóa' }) as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cài đặt AI' }));
+    await waitFor(() => expect(app.updateUser).toHaveBeenLastCalledWith({ settings: { ...baseUser.settings, ai: DEFAULT_AI_PREFERENCES, aiDataAccess: 'off' } }));
+  });
+
   it('shows model access errors without claiming inference and links back to chat', async () => {
     vi.mocked(checkAiModel).mockResolvedValue({ configured: true, provider: 'gemini', model: 'gemini-4-neon', diagnostic: { status: 'error', generationTested: false, code: 'AI_PROJECT_ACCESS' } });
     page(); fireEvent.click(screen.getByRole('radio', { name: 'Gemini Neon' }));

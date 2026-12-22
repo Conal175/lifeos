@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AI_MODELS, DEFAULT_AI_PREFERENCES, MAX_AI_INSTRUCTIONS, aiModelName, aiThinkingOptions, normalizeAiModel, normalizeAiPreferences, validateAiPreferences } from '../shared/ai-settings';
+import { AI_MODELS, DEFAULT_AI_PREFERENCES, MAX_AI_INSTRUCTIONS, aiModelName, aiThinkingOptions, normalizeAiDataAccess, normalizeAiModel, normalizeAiPreferences, validateAiPreferences } from '../shared/ai-settings';
 
 describe('AI preferences', () => {
   it('uses safe defaults and normalizes user model IDs', () => {
@@ -18,6 +18,14 @@ describe('AI preferences', () => {
     expect(validateAiPreferences({ askQuestions: 'true' })).toBeNull();
     expect(normalizeAiPreferences({ model: 'invalid' })).toEqual(DEFAULT_AI_PREFERENCES);
     expect(validateAiPreferences({ model: 'gemini-helium', thinking: 'minimal', customInstructions: '  Prefer VND.  ' })).toMatchObject({ model: 'gemini-helium', thinking: 'minimal', customInstructions: 'Prefer VND.' });
+  });
+
+  it('keeps personal data access off unless a supported explicit consent is stored', () => {
+    expect(normalizeAiDataAccess(undefined)).toBe('off');
+    expect(normalizeAiDataAccess(true)).toBe('off');
+    expect(normalizeAiDataAccess('unknown')).toBe('off');
+    expect(normalizeAiDataAccess('all')).toBe('all');
+    expect(normalizeAiDataAccess('all_including_locked')).toBe('all_including_locked');
   });
 
   it('offers model-specific thinking levels and keeps unknown models on auto', () => {

@@ -43,6 +43,18 @@ describe('AI client', () => {
     expect(JSON.parse(vi.mocked(fetch).mock.calls[1][1]?.body as string)).toEqual({ messages: [{ role: 'user', content: 'Xin chào' }], settings });
   });
 
+  it('requests personal data only when explicitly enabled and reports safe context metadata', async () => {
+    vi.mocked(getSession).mockResolvedValue({ access_token: 'session-token' } as any);
+    const context = { categories: ['tasks'], records: 2, scanned: 13, truncated: false, incomplete: false, lockedJournal: 'excluded', unavailable: [] };
+    vi.mocked(fetch).mockResolvedValueOnce(response({ reply: 'Kế hoạch', context })).mockResolvedValueOnce(response({ reply: 'Không dùng dữ liệu' }));
+    const onContext = vi.fn();
+    expect(await sendAiMessage([{ role: 'user', content: 'Kế hoạch' }], undefined, { includePersonalData: true, onContext })).toBe('Kế hoạch');
+    expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]?.body as string)).toEqual({ messages: [{ role: 'user', content: 'Kế hoạch' }], includePersonalData: true });
+    expect(onContext).toHaveBeenCalledWith(context);
+    await sendAiMessage([{ role: 'user', content: 'Riêng tư' }], undefined, { includePersonalData: false });
+    expect(JSON.parse(vi.mocked(fetch).mock.calls[1][1]?.body as string)).toEqual({ messages: [{ role: 'user', content: 'Riêng tư' }] });
+  });
+
   it('checks a selected model without generating content', async () => {
     vi.mocked(fetch).mockResolvedValue(response({ configured: true, provider: 'gemini', model: 'gemini-helium', diagnostic: { status: 'reachable', generationTested: false, httpStatus: 200 } }));
     expect(await checkAiModel('models/gemini-helium')).toMatchObject({ model: 'gemini-helium', diagnostic: { status: 'reachable', generationTested: false } });

@@ -17,6 +17,22 @@ function post(body: unknown = { messages }, overrides: AiEnvironment = {}) {
   return { method: 'POST', headers, body, env: { ...env, ...overrides } };
 }
 
+function contextFetcher(user: string, access: unknown = 'all', failure?: string) {
+  return vi.fn<AiFetcher>(async input => {
+    const target = new URL(String(input));
+    if (target.pathname.endsWith('/auth/v1/user')) return new Response(JSON.stringify({ id: user }));
+    if (target.pathname.startsWith('/rest/v1/')) {
+      const table = target.pathname.split('/').pop()!;
+      if (table === failure) return new Response('{}', { status: 500 });
+      if (table === 'profiles') return new Response(JSON.stringify([{ id: user, full_name: 'Lan', settings: { aiDataAccess: access } }]));
+      if (table === 'tasks') return new Response(JSON.stringify([{ id: 'task', user_id: user, title: 'Dữ liệu riêng của Lan', status: 'todo' }]));
+      if (table === 'journal') return new Response(JSON.stringify([{ id: 'journal', user_id: user, content: 'Nhật ký mở', is_private: false }]));
+      return new Response('[]');
+    }
+    return new Response(JSON.stringify(target.pathname.endsWith(':generateContent') ? { candidates: [{ content: { parts: [{ text: 'Kế hoạch từ dữ liệu.' }] } }] } : { choices: [{ message: { content: 'Kế hoạch từ dữ liệu.' } }] }));
+  });
+}
+
 describe('AI API', () => {
   it('reports configuration without exposing secrets', async () => {
     expect(await processAiRequest({ method: 'GET' }, env)).toEqual({ status: 200, body: { configured: true, provider: 'gemini', model: 'test-model' }, headers: undefined });
@@ -71,6 +87,56 @@ describe('AI API', () => {
     expect(payload.contents).toEqual([{ role: 'user', parts: [{ text: messages[0].content }] }]);
     expect(JSON.stringify(payload)).not.toContain('must-not-be-forwarded');
     expect(JSON.stringify(result)).not.toContain('provider-secret');
+  });
+
+  it('loads saved account consent and sends sanitized personal context only for opted-in chat', async () => {
+    const fetcher = contextFetcher('context-user');
+    const request = post({ messages, includePersonalData: true, userData: 'forged-data' });
+    const result = await processAiRequest(request, request.env, fetcher);
+    expect(result).toMatchObject({ status: 200, body: { reply: 'Kế hoạch từ dữ liệu.', context: { records: 2, lockedJournal: 'excluded' } } });
+    const providerCall = fetcher.mock.calls.find(([input]) => String(input).includes(':generateContent'))!;
+    const payload = JSON.parse(providerCall[1]?.body as string);
+    expect(payload.contents[0].parts).toHaveLength(2);
+    expect(payload.contents[0].parts[0].text).toContain('Dữ liệu riêng của Lan');
+    expect(payload.contents[0].parts[0].text).toContain('Nhật ký mở');
+    expect(payload.contents[0].parts[0].text).not.toContain('user_id');
+    expect(payload.contents[0].parts[1].text).toBe(messages[0].content);
+    expect(JSON.stringify(payload)).not.toContain('forged-data');
+    expect(JSON.stringify(result)).not.toContain('Dữ liệu riêng');
+  });
+
+  it('does not trust a client consent flag and never calls Gemini on context errors', async () => {
+    const off = contextFetcher('context-off-user', 'off');
+    const request = post({ messages, includePersonalData: true, settings: { aiDataAccess: 'all' } });
+    expect(await processAiRequest(request, request.env, off)).toMatchObject({ status: 403, body: { code: 'AI_DATA_ACCESS_REQUIRED' } });
+    expect(off.mock.calls.some(([input]) => String(input).includes(':generateContent'))).toBe(false);
+    const failed = contextFetcher('context-failure-user', 'all', 'tasks');
+    expect(await processAiRequest(request, request.env, failed)).toMatchObject({ status: 503, body: { code: 'AI_CONTEXT_UNAVAILABLE' } });
+    expect(failed.mock.calls.some(([input]) => String(input).includes(':generateContent'))).toBe(false);
+  });
+
+  it('does not attach personal data to selected actions or when the chat flag is absent', async () => {
+    const actionFetcher = contextFetcher('context-action-user');
+    const action = post({ action: 'note_summary', text: 'Nội dung', includePersonalData: true });
+    expect(await processAiRequest(action, action.env, actionFetcher)).toMatchObject({ status: 400, body: { code: 'AI_ACTION_INVALID' } });
+    expect(actionFetcher).not.toHaveBeenCalled();
+    const chatFetcher = contextFetcher('context-absent-user');
+    const chat = post({ messages });
+    expect((await processAiRequest(chat, chat.env, chatFetcher)).status).toBe(200);
+    expect(chatFetcher.mock.calls.some(([input]) => String(input).includes('/rest/v1/'))).toBe(false);
+    const invalid = post({ messages, includePersonalData: 'true' });
+    expect(await processAiRequest(invalid, invalid.env, chatFetcher)).toMatchObject({ status: 400, body: { code: 'AI_DATA_ACCESS_INVALID' } });
+  });
+
+  it('attaches context only to the latest user message for a compatible provider', async () => {
+    const fetcher = contextFetcher('context-proxy-user');
+    const history = [{ role: 'user', content: 'Xin chào' }, { role: 'assistant', content: 'Chào bạn' }, { role: 'user', content: 'Lập kế hoạch' }];
+    const request = post({ messages: history, includePersonalData: true }, { AI_API_URL: 'https://ai.example.test/v1/chat/completions' });
+    expect((await processAiRequest(request, request.env, fetcher)).status).toBe(200);
+    const providerCall = fetcher.mock.calls.find(([input]) => String(input).includes('ai.example.test'))!;
+    const payload = JSON.parse(providerCall[1]?.body as string);
+    expect(payload.messages[1].content).toBe('Xin chào'); expect(payload.messages[2].content).toBe('Chào bạn');
+    expect(payload.messages[3].content).toContain('Dữ liệu riêng của Lan'); expect(payload.messages[3].content).toContain('CÂU HỎI HIỆN TẠI:\nLập kế hoạch');
   });
 
   it('defaults to the low-latency Gemini Flash-Lite model and ignores unrelated provider keys', async () => {
