@@ -8,7 +8,7 @@ import {
   LayoutDashboard, Wallet, CheckSquare,
   BookOpen, FileBarChart, Settings, Bell,
   Menu, X, LogOut, User, Moon, Sun, Globe,
-  ChevronDown, ChevronRight, Sparkles
+  ChevronDown, ChevronRight, Sparkles, Bot
 } from 'lucide-react';
 
 interface NavGroup {
@@ -48,6 +48,7 @@ const navGroups: NavGroup[] = [
 
 const standaloneItems = [
   { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard, emoji: '🏠' },
+  { label: 'Trợ lý AI', path: '/assistant', icon: Bot, emoji: '🤖' },
 ];
 
 const standaloneItems2 = [
@@ -63,6 +64,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const { data: notifications = [], error: notificationError, refetch: retryNotifications } = useTableData<Notification>('notifications');
 
   const location = useLocation();
+  const currentPage = [...standaloneItems, ...standaloneItems2, ...navGroups.flatMap(group => group.children), { label: 'Cài đặt', path: '/settings' }].find(item => item.path === location.pathname)?.label || 'Life OS';
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
@@ -103,7 +105,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <button onClick={() => setSidebarOpen(true)} aria-label="Mở menu" aria-expanded={sidebarOpen} aria-controls="lifeos-sidebar" className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
           <Menu className="w-6 h-6" />
         </button>
-        <h1 className="text-lg font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent">Life OS</h1>
+        <span className="text-lg font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent">Life OS</span>
         <div className="flex items-center gap-1">
           <button onClick={toggleTheme} aria-label={theme === 'light' ? 'Bật chế độ tối' : 'Bật chế độ sáng'} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
             {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
@@ -131,9 +133,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
         {/* Logo */}
         <div className="p-4 border-b dark:border-gray-700 flex-shrink-0">
           <div className="flex items-center justify-between">
-            <h1 className="text-xl font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent">
-              ✨ Life OS
-            </h1>
+            <div className="flex items-center gap-2 text-xl font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent">
+              <Sparkles className="h-5 w-5 text-indigo-500" aria-hidden="true" /> <span>Life OS</span>
+            </div>
             <button onClick={() => setSidebarOpen(false)} aria-label="Đóng menu" className="lg:hidden p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg">
               <X className="w-5 h-5" />
             </button>
@@ -145,7 +147,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <div className="relative">
             <button onClick={() => setShowProfile(!showProfile)} aria-label="Menu hồ sơ" aria-expanded={showProfile} className="flex items-center gap-3 w-full p-2 hover:bg-gray-50 dark:hover:bg-gray-700 rounded-lg transition-colors">
               <div className="w-9 h-9 bg-gradient-to-br from-indigo-100 to-purple-100 dark:from-indigo-900 dark:to-purple-900 rounded-full flex items-center justify-center text-lg">
-                {avatars[user?.avatar || 0]}
+                {user?.avatar ? avatars[user.avatar] : <User className="h-5 w-5 text-indigo-600 dark:text-indigo-300" aria-hidden="true" />}
               </div>
               <div className="flex-1 text-left min-w-0">
                 <p className="font-medium text-sm text-gray-900 dark:text-white truncate">{user?.name || 'User'}</p>
@@ -205,7 +207,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     }`}
                   >
                     <Icon className="w-5 h-5" />
-                    <span>{item.label}</span>
+                    <span className="flex-1">{item.label}</span>
+                    {item.path === '/assistant' && <span aria-hidden="true" className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${isActive ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300'}`}>AI</span>}
                   </Link>
                 </li>
               );
@@ -315,7 +318,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Desktop Header */}
-      <header className="hidden lg:flex items-center justify-end p-4 sticky top-0 bg-gray-50/80 dark:bg-gray-900/80 backdrop-blur-sm z-30">
+      <header className="hidden lg:flex items-center justify-between px-8 py-4 lg:ml-64 sticky top-0 bg-gray-50/80 dark:bg-gray-900/80 backdrop-blur-sm border-b border-gray-200/70 dark:border-gray-800 z-30">
+        <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400"><span className="font-medium text-gray-700 dark:text-gray-200">Life OS</span><ChevronRight className="h-4 w-4 text-gray-400" aria-hidden="true" /><span aria-current="page">{currentPage}</span></div>
         <div className="flex items-center gap-3">
           <button onClick={toggleTheme} aria-label={theme === 'light' ? 'Bật chế độ tối' : 'Bật chế độ sáng'} className="p-2.5 hover:bg-white dark:hover:bg-gray-800 rounded-xl shadow-sm border border-transparent dark:border-gray-700 transition-all text-gray-600 dark:text-gray-300">
             {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}

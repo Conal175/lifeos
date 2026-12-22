@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
+import { Link } from 'react-router-dom';
 import { useTableData } from '../hooks/useData';
 import { Transaction, Task, SavingsGoal, Event, Debt, Investment, Budget } from '../types';
-import { Wallet, ArrowUpRight, ArrowDownRight, Target, AlertTriangle } from 'lucide-react';
+import { Wallet, ArrowUpRight, ArrowDownRight, Target, AlertTriangle, Sparkles, ChevronRight, Hand, User, BarChart3 } from 'lucide-react';
 import { PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from 'recharts';
 import { format, eachDayOfInterval } from 'date-fns';
 import { vi } from 'date-fns/locale';
@@ -64,44 +65,52 @@ export function Dashboard() {
   const taskCompletionToday = todayTasks > 0 ? (completedToday / todayTasks) * 100 : 0;
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="lifeos-page p-4 sm:p-6 lg:p-8 space-y-6">
       <DataFeedback error={transactionError || taskError || goalsError || eventError || debtError || investmentError || budgetError} onRetry={() => { if (transactionError) retryTransactions(); if (taskError) retryTasks(); if (goalsError) retryGoals(); if (eventError) retryEvents(); if (debtError) retryDebts(); if (investmentError) retryInvestments(); if (budgetError) retryBudgets(); }} />
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Chào {user?.name || 'Bạn'}! 👋</h1>
-          <p className="text-gray-600 dark:text-gray-400">{format(todayDate(), "EEEE, dd 'tháng' MM, yyyy", { locale: vi })}</p>
+          <p className="mb-1 text-xs font-semibold uppercase tracking-[0.14em] text-indigo-600 dark:text-indigo-400">Tổng quan của bạn</p>
+          <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white sm:text-3xl">Chào {user?.name || 'Bạn'}! <Hand className="ml-1 inline h-6 w-6 align-[-3px] text-amber-500 sm:h-7 sm:w-7" aria-hidden="true" /></h1>
+          <p className="mt-1 text-sm text-gray-600 dark:text-gray-400 sm:text-base">{format(todayDate(), "EEEE, dd 'tháng' MM, yyyy", { locale: vi })}</p>
         </div>
-        <div className="w-12 h-12 bg-indigo-100 dark:bg-indigo-900 rounded-full flex items-center justify-center text-2xl">{avatars[user?.avatar || 0]}</div>
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-100 to-purple-100 text-2xl shadow-sm dark:from-indigo-900 dark:to-purple-900 sm:h-14 sm:w-14" aria-hidden="true">{user?.avatar ? avatars[user.avatar] : <User className="h-6 w-6 text-indigo-600 dark:text-indigo-300" />}</div>
       </div>
 
-      <div className="bg-gradient-to-r from-indigo-500 to-purple-600 rounded-xl p-6 text-white shadow-md">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold">Tiến độ hôm nay</h2>
-          <span className="text-3xl font-bold">{taskCompletionToday.toFixed(0)}%</span>
+      <div className="lifeos-ai-hero relative overflow-hidden rounded-2xl p-6 text-white sm:p-7">
+        <div className="pointer-events-none absolute -right-10 -top-20 h-56 w-56 rounded-full bg-white/10 blur-3xl" aria-hidden="true" />
+        <div className="relative flex items-center justify-between gap-4 mb-4">
+          <div><h2 className="text-lg font-semibold sm:text-xl">Tiến độ hôm nay</h2><p className="mt-1 text-xs text-indigo-100 sm:text-sm">Từng bước nhỏ đều tạo nên sự khác biệt.</p></div>
+          <span className="text-3xl font-bold sm:text-4xl">{taskCompletionToday.toFixed(0)}%</span>
         </div>
-        <div className="w-full bg-white/30 rounded-full h-3"><div className="bg-white rounded-full h-3 transition-all" style={{ width: `${taskCompletionToday}%` }} /></div>
-        <div className="mt-4 flex items-center gap-4 text-sm">
-          <span>{todayTasks} việc</span><span>•</span><span>{completedToday} hoàn thành</span><span>•</span><span>{todayEvents.length} sự kiện</span>
+        <div role="progressbar" aria-label="Tiến độ công việc hôm nay" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(taskCompletionToday)} className="relative h-3 w-full rounded-full bg-white/25"><div className="h-3 rounded-full bg-white transition-all" style={{ width: `${taskCompletionToday}%` }} /></div>
+        <div className="relative mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-indigo-50">
+          <span>{todayTasks} việc</span><span aria-hidden="true">•</span><span>{completedToday} hoàn thành</span><span aria-hidden="true">•</span><span>{todayEvents.length} sự kiện</span>
         </div>
       </div>
+
+      <Link to="/assistant" className="lifeos-panel group flex items-center gap-4 p-4 transition hover:border-indigo-300 hover:shadow-md dark:hover:border-indigo-500 sm:p-5" aria-label="Mở trợ lý AI">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 text-white"><Sparkles className="h-5 w-5" /></div>
+        <div className="min-w-0 flex-1"><p className="font-semibold text-slate-900 dark:text-white">Cần một góc nhìn mới? Hỏi trợ lý AI.</p><p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Lập kế hoạch, sắp xếp công việc và tìm ý tưởng mới.</p></div>
+        <ChevronRight className="h-5 w-5 shrink-0 text-indigo-500 transition group-hover:translate-x-1" />
+      </Link>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm border dark:border-gray-700">
-          <div className="flex items-center justify-between mb-2"><Wallet className="w-5 h-5 text-indigo-400" /><span className="text-sm text-gray-500">Thu – chi trong kỳ</span></div>
-          <p className="text-2xl font-bold dark:text-white">{financeUnavailable ? '—' : `${balance.toLocaleString('vi-VN')} ₫`}</p>
-          <p className="text-xs text-gray-500">60 ngày; không có số dư đầu kỳ/tài khoản.</p>
+        <div className="lifeos-panel p-4 sm:p-5">
+          <div className="mb-3 flex items-center justify-between gap-2"><span className="text-sm font-medium text-gray-600 dark:text-gray-300">Thu – chi trong kỳ</span><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-500 dark:bg-indigo-900/40"><Wallet className="h-4 w-4" /></span></div>
+          <p className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white">{financeUnavailable ? '—' : `${balance.toLocaleString('vi-VN')} ₫`}</p>
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">60 ngày; không có số dư đầu kỳ/tài khoản.</p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm border dark:border-gray-700">
-          <div className="flex items-center justify-between mb-2"><ArrowUpRight className="w-5 h-5 text-green-500" /><span className="text-sm text-gray-500">Tổng thu</span></div>
-          <p className="text-2xl font-bold text-green-500">{financeUnavailable ? '—' : `+${totalIncome.toLocaleString('vi-VN')} ₫`}</p>
+        <div className="lifeos-panel p-4 sm:p-5">
+          <div className="mb-3 flex items-center justify-between gap-2"><span className="text-sm font-medium text-gray-600 dark:text-gray-300">Tổng thu</span><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-900/35 dark:text-emerald-400"><ArrowUpRight className="h-4 w-4" /></span></div>
+          <p className="text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400">{financeUnavailable ? '—' : `+${totalIncome.toLocaleString('vi-VN')} ₫`}</p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm border dark:border-gray-700">
-          <div className="flex items-center justify-between mb-2"><ArrowDownRight className="w-5 h-5 text-red-500" /><span className="text-sm text-gray-500">Tổng chi</span></div>
-          <p className="text-2xl font-bold text-red-500">{financeUnavailable ? '—' : `${totalExpense.toLocaleString('vi-VN')} ₫`}</p>
+        <div className="lifeos-panel p-4 sm:p-5">
+          <div className="mb-3 flex items-center justify-between gap-2"><span className="text-sm font-medium text-gray-600 dark:text-gray-300">Tổng chi</span><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-900/35 dark:text-rose-400"><ArrowDownRight className="h-4 w-4" /></span></div>
+          <p className="text-2xl font-bold tracking-tight text-rose-600 dark:text-rose-400">{financeUnavailable ? '—' : `${totalExpense.toLocaleString('vi-VN')} ₫`}</p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm border dark:border-gray-700">
-          <div className="flex items-center justify-between mb-2"><Target className="w-5 h-5 text-purple-500" /><span className="text-sm text-gray-500">% Tiết kiệm</span></div>
-          <p className={`text-2xl font-bold ${savingsRate >= 0 ? 'text-green-500' : 'text-red-500'}`}>{financeUnavailable ? '—' : `${savingsRate.toFixed(1)}%`}</p>
+        <div className="lifeos-panel p-4 sm:p-5">
+          <div className="mb-3 flex items-center justify-between gap-2"><span className="text-sm font-medium text-gray-600 dark:text-gray-300">% Tiết kiệm</span><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-50 text-purple-600 dark:bg-purple-900/35 dark:text-purple-400"><Target className="h-4 w-4" /></span></div>
+          <p className={`text-2xl font-bold tracking-tight ${savingsRate >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{financeUnavailable ? '—' : `${savingsRate.toFixed(1)}%`}</p>
         </div>
       </div>
 
@@ -116,9 +125,9 @@ export function Dashboard() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm border dark:border-gray-700">
-          <h3 className="font-semibold mb-4 dark:text-white">Luồng tiền (7 ngày)</h3>
-          <ResponsiveContainer width="100%" height={250}>
+        <div className="lifeos-panel p-4 sm:p-5">
+          <h3 className="mb-4 font-semibold text-gray-900 dark:text-white">Luồng tiền (7 ngày)</h3>
+          {cashFlowData.some(day => day.income || day.expense) ? <ResponsiveContainer width="100%" height={250}>
             <BarChart data={cashFlowData}>
               <CartesianGrid strokeDasharray="3 3" stroke={theme === 'dark' ? '#374151' : '#e5e7eb'} />
               <XAxis dataKey="date" stroke={theme === 'dark' ? '#9ca3af' : '#4b5563'} />
@@ -127,21 +136,20 @@ export function Dashboard() {
               <Bar dataKey="income" fill="#22c55e" name="Thu" />
               <Bar dataKey="expense" fill="#ef4444" name="Chi" />
             </BarChart>
-          </ResponsiveContainer>
+          </ResponsiveContainer> : <div className="flex h-[250px] flex-col items-center justify-center gap-2 text-center text-sm text-gray-500 dark:text-gray-400"><BarChart3 className="h-8 w-8 text-indigo-400" aria-hidden="true" /><p>{financeUnavailable ? 'Dữ liệu tài chính chưa sẵn sàng.' : 'Chưa có giao dịch trong 7 ngày gần nhất.'}</p></div>}
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm border dark:border-gray-700">
-          <h3 className="font-semibold mb-4 dark:text-white">Chi tiêu theo danh mục</h3>
-          <ResponsiveContainer width="100%" height={250}>
+        <div className="lifeos-panel p-4 sm:p-5">
+          <h3 className="mb-4 font-semibold text-gray-900 dark:text-white">Chi tiêu theo danh mục</h3>
+          {pieData.length > 0 ? <ResponsiveContainer width="100%" height={250}>
             <PieChart>
               <Pie data={pieData} cx="50%" cy="50%" outerRadius={80} dataKey="value" label={({ name, percent }) => `${name} ${((percent || 0) * 100).toFixed(0)}%`}>
                 {pieData.map((entry, index) => <Cell key={`cell-${index}`} fill={entry.color} />)}
               </Pie>
               <Tooltip contentStyle={{ backgroundColor: theme === 'dark' ? '#1f2937' : '#fff', color: theme === 'dark' ? '#fff' : '#000' }} />
             </PieChart>
-          </ResponsiveContainer>
+          </ResponsiveContainer> : <div className="flex h-[250px] flex-col items-center justify-center gap-2 text-center text-sm text-gray-500 dark:text-gray-400"><Wallet className="h-8 w-8 text-indigo-400" aria-hidden="true" /><p>{financeUnavailable ? 'Dữ liệu tài chính chưa sẵn sàng.' : 'Chưa có chi tiêu trong 60 ngày gần nhất.'}</p></div>}
         </div>
       </div>
-      {/* ... (Các phần thống kê bên dưới giữ nguyên) ... */}
     </div>
   );
 }

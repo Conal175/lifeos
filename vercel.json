@@ -1,7 +1,10 @@
 {
+  "functions": {
+    "api/ai-chat.ts": { "maxDuration": 60 }
+  },
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ],

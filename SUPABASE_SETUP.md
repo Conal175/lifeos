@@ -63,6 +63,14 @@ npm run dev
 - Nếu bật xác nhận email, giữ Site URL/Redirect URL của Supabase trùng với domain production đã cấu hình. Không cần thay đổi cấu hình auth khi tiếp tục dùng domain hiện tại.
 - Migration đợt 1 và đợt 2 không được tự động chạy khi deploy frontend. Hãy kiểm tra và áp dụng riêng theo quy trình đã được phê duyệt trước khi dùng lịch sử quỹ/nợ hoặc xuất/nhập JSON.
 
+## 🤖 Trợ lý AI (tùy chọn)
+
+- Trang **Trợ lý AI** có trong menu và tại `/assistant`; AI chỉ nhận những nội dung bạn chủ động nhập, không tự truy cập dữ liệu cá nhân, không lưu lịch sử chat trong Supabase và không tự thay đổi dữ liệu ứng dụng.
+- Thiết lập `AI_API_KEY` ở **Vercel → Project Settings → Environment Variables** cho môi trường cần dùng; đây là khóa bí mật chỉ ở máy chủ. Không dùng tiền tố `VITE_` và không đưa khóa vào mã nguồn hoặc chat. Có thể đặt `AI_MODEL` (mặc định `gpt-4o-mini`) và `AI_API_URL` (mặc định `https://api.openai.com/v1/chat/completions`). Endpoint tùy chỉnh phải dùng HTTPS và tương thích OpenAI Chat Completions.
+- API kiểm tra phiên Supabase trước khi gọi AI; ở Vercel có thể dùng `SUPABASE_URL` và `SUPABASE_ANON_KEY` (server) hoặc tái sử dụng `VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY` đã cấu hình. Chỉ dùng anon/public key, không dùng service-role key.
+- Với phát triển cục bộ, đặt các biến trên vào `.env.local` (đã được Git ignore), sau đó chạy `npm run dev`. API cùng origin có sẵn tại `/api/ai-chat` trong Vite; trong production Vercel dùng file `api/ai-chat.ts`. Nếu không có khóa, giao diện vẫn hoạt động và hiển thị trạng thái chưa cấu hình; không có phản hồi AI giả.
+- API giới hạn 12 tin nhắn, 2.000 ký tự/tin, 32 KiB request và 15 yêu cầu/phút/tài khoản trên mỗi instance (bộ đếm nằm trong bộ nhớ, không phải quota toàn hệ thống). API không trả về khóa hoặc lỗi chi tiết từ nhà cung cấp. Cần kiểm tra chi phí/giới hạn tài khoản của nhà cung cấp trước khi bật cho nhiều người dùng.
+
 ## ✅ Kiểm tra
 
 Khi mở ứng dụng, bạn sẽ thấy:

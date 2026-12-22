@@ -1,0 +1,64 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Assistant } from './Assistant';
+import { getAiStatus, sendAiMessage } from '../lib/ai';
+
+vi.mock('../lib/ai', () => ({ getAiStatus: vi.fn(), sendAiMessage: vi.fn() }));
+
+beforeEach(() => { vi.resetAllMocks(); vi.mocked(getAiStatus).mockResolvedValue({ configured: true }); });
+afterEach(cleanup);
+
+function enterMessage(text: string) { fireEvent.change(screen.getByLabelText('Tin nhắn cho trợ lý AI'), { target: { value: text } }); }
+
+describe('AI assistant', () => {
+  it('shows a quick prompt without sending it automatically', async () => {
+    render(<Assistant />);
+    await screen.findByText('Sẵn sàng hỗ trợ');
+    fireEvent.click(screen.getByRole('button', { name: 'Lập kế hoạch hôm nay' }));
+    expect((screen.getByLabelText('Tin nhắn cho trợ lý AI') as HTMLTextAreaElement).value).toContain('3 việc');
+    expect(sendAiMessage).not.toHaveBeenCalled();
+  });
+
+  it('sends user content and renders the assistant reply', async () => {
+    vi.mocked(sendAiMessage).mockResolvedValue('Bắt đầu với việc quan trọng nhất.');
+    render(<Assistant />);
+    await screen.findByText('Sẵn sàng hỗ trợ');
+    enterMessage('Giúp tôi lên kế hoạch');
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
+    expect(await screen.findByText('Bắt đầu với việc quan trọng nhất.')).toBeTruthy();
+    expect(sendAiMessage).toHaveBeenCalledWith([{ role: 'user', content: 'Giúp tôi lên kế hoạch' }]);
+  });
+
+  it('preserves a failed message and retries without duplicating it', async () => {
+    vi.mocked(sendAiMessage).mockRejectedValueOnce(new Error('Không thể kết nối dịch vụ AI.')).mockResolvedValueOnce('Đã thử lại.');
+    render(<Assistant />);
+    await screen.findByText('Sẵn sàng hỗ trợ');
+    enterMessage('Tin nhắn thử');
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByText('Tin nhắn thử')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    expect(await screen.findByText('Đã thử lại.')).toBeTruthy();
+    expect(vi.mocked(sendAiMessage).mock.calls).toEqual([[ [{ role: 'user', content: 'Tin nhắn thử' }] ], [ [{ role: 'user', content: 'Tin nhắn thử' }] ]]);
+  });
+
+  it('disables sending when the server has no AI key', async () => {
+    vi.mocked(getAiStatus).mockResolvedValue({ configured: false });
+    render(<Assistant />);
+    expect(await screen.findByRole('status')).toBeTruthy();
+    enterMessage('Không gửi khi chưa cấu hình');
+    expect((screen.getByRole('button', { name: 'Gửi tin nhắn' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(sendAiMessage).not.toHaveBeenCalled();
+  });
+
+  it('resets the visible conversation without sending another request', async () => {
+    vi.mocked(sendAiMessage).mockResolvedValue('Phản hồi.');
+    render(<Assistant />);
+    await screen.findByText('Sẵn sàng hỗ trợ');
+    enterMessage('Xin chào'); fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
+    await screen.findByText('Phản hồi.');
+    fireEvent.click(screen.getByRole('button', { name: 'Cuộc trò chuyện mới' }));
+    await waitFor(() => expect(screen.queryByText('Xin chào')).toBeNull());
+    expect(sendAiMessage).toHaveBeenCalledTimes(1);
+  });
+});
