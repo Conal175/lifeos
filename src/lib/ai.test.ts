@@ -11,9 +11,9 @@ const response = (body: unknown, status = 200) => new Response(JSON.stringify(bo
 
 describe('AI client', () => {
   it('reports the server configuration without a secret', async () => {
-    vi.mocked(fetch).mockResolvedValue(response({ configured: true }));
-    expect(await getAiStatus()).toEqual({ configured: true });
-    expect(fetch).toHaveBeenCalledWith('/api/ai-chat', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    vi.mocked(fetch).mockResolvedValue(response({ configured: true, provider: 'gemini' }));
+    expect(await getAiStatus()).toEqual({ configured: true, provider: 'gemini' });
+    expect(fetch).toHaveBeenCalledWith('/api/ai-chat', expect.objectContaining({ headers: { Accept: 'application/json' }, cache: 'no-store', signal: expect.any(AbortSignal) }));
   });
 
   it('requires a Supabase session before sending a message', async () => {
@@ -37,6 +37,24 @@ describe('AI client', () => {
     vi.mocked(getSession).mockResolvedValue({ access_token: 'session-token' } as any);
     vi.mocked(fetch).mockResolvedValueOnce(response({ error: 'Không thể kết nối.' }, 503)).mockResolvedValueOnce(new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } }));
     await expect(sendAiMessage([{ role: 'user', content: 'Xin chào' }])).rejects.toThrow('Không thể kết nối.');
-    await expect(getAiStatus()).rejects.toThrow('Không tìm thấy dịch vụ AI');
+    await expect(getAiStatus()).rejects.toThrow('API AI trả trang HTML thay vì JSON (HTTP 200)');
+  });
+
+  it('distinguishes route, protection and provider errors', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('not found', { status: 404, headers: { 'Content-Type': 'text/plain' } }));
+    await expect(getAiStatus()).rejects.toThrow('Không tìm thấy API AI (404)');
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('<html>login</html>', { status: 403, headers: { 'Content-Type': 'text/html' } }));
+    await expect(getAiStatus()).rejects.toThrow('API AI bị chặn (HTTP 403)');
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('<html>server error</html>', { status: 500, headers: { 'Content-Type': 'text/html' } }));
+    await expect(getAiStatus()).rejects.toThrow('API AI lỗi máy chủ (HTTP 500)');
+    vi.mocked(fetch).mockResolvedValueOnce(response({ configured: true, provider: 'other' }));
+    await expect(getAiStatus()).rejects.toThrow('API AI chưa dùng Gemini');
+  });
+
+  it('reports malformed health data and network failures clearly', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response({ unexpected: true }));
+    await expect(getAiStatus()).rejects.toThrow('API AI trả dữ liệu không hợp lệ');
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(getAiStatus()).rejects.toThrow('Không thể kết nối API AI');
   });
 });

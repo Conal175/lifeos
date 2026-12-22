@@ -42,6 +42,14 @@ describe('AI assistant', () => {
     expect(vi.mocked(sendAiMessage).mock.calls).toEqual([[ [{ role: 'user', content: 'Tin nhắn thử' }] ], [ [{ role: 'user', content: 'Tin nhắn thử' }] ]]);
   });
 
+  it('shows the API diagnostic instead of hiding it behind a generic error', async () => {
+    vi.mocked(getAiStatus).mockRejectedValueOnce(new Error('Không tìm thấy API AI (404). Vui lòng kiểm tra route /api/ai-chat trên Vercel.')).mockResolvedValueOnce({ configured: true });
+    render(<Assistant />);
+    expect((await screen.findByRole('alert')).textContent).toContain('Không tìm thấy API AI (404)');
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    expect(await screen.findByText('Sẵn sàng hỗ trợ')).toBeTruthy();
+  });
+
   it('disables sending when the server has no AI key', async () => {
     vi.mocked(getAiStatus).mockResolvedValue({ configured: false });
     render(<Assistant />);

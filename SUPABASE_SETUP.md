@@ -71,6 +71,7 @@ npm run dev
 - API kiểm tra phiên Supabase trước khi gọi Gemini; ở Vercel có thể dùng `SUPABASE_URL` và `SUPABASE_ANON_KEY` (server) hoặc tái sử dụng `VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY` đã cấu hình. Chỉ dùng anon/public key, không dùng service-role key.
 - Với phát triển cục bộ, đặt các biến trên vào `.env.local` (đã được Git ignore), sau đó chạy `npm run dev`. API cùng origin có sẵn tại `/api/ai-chat` trong Vite; trong production Vercel dùng file `api/ai-chat.ts`. Nếu không có khóa, giao diện vẫn hoạt động và hiển thị trạng thái chưa cấu hình; không có phản hồi AI giả.
 - API giới hạn 12 tin nhắn, 2.000 ký tự/tin, 32 KiB request và 15 yêu cầu/phút/tài khoản trên mỗi instance (bộ đếm nằm trong bộ nhớ, không phải quota toàn hệ thống). API không trả về khóa hoặc lỗi chi tiết từ nhà cung cấp. Kiểm tra quota và chi phí Gemini trước khi bật cho nhiều người dùng.
+- Nếu giao diện báo HTTP 404/HTML, kiểm tra route `/api/ai-chat` và deployment production mới nhất; nếu báo HTTP 401/403, kiểm tra bảo vệ deployment Vercel; nếu báo HTTP 500, kiểm tra function `api/ai-chat.ts` trong Vercel. Nếu API trả JSON `configured:false`, route hoạt động nhưng deployment chưa có `GEMINI_API_KEY` trong môi trường Production.
 
 ## ✅ Kiểm tra
 

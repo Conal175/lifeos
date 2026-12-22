@@ -52,7 +52,7 @@ function validateMessages(body: unknown): AiMessage[] | null {
 
 export async function processAiRequest(request: AiRequest, env: AiEnvironment = process.env, fetcher: AiFetcher = fetch, now = Date.now): Promise<AiResult> {
   const method = (request.method || 'GET').toUpperCase();
-  if (method === 'GET') return json(200, { configured: Boolean(getApiKey(env)) });
+  if (method === 'GET') return json(200, { configured: Boolean(getApiKey(env)), provider: 'gemini' });
   if (method !== 'POST') return json(405, { error: 'Phương thức không được hỗ trợ.', code: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET, POST' });
 
   const token = header(request, 'authorization').match(/^Bearer\s+(.+)$/i)?.[1];

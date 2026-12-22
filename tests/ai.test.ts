@@ -19,9 +19,9 @@ function post(body: unknown = { messages }, overrides: AiEnvironment = {}) {
 
 describe('AI API', () => {
   it('reports configuration without exposing secrets', async () => {
-    expect(await processAiRequest({ method: 'GET' }, env)).toEqual({ status: 200, body: { configured: true }, headers: undefined });
-    expect(await processAiRequest({ method: 'GET' }, { AI_API_KEY: 'unrelated-provider-key' })).toEqual({ status: 200, body: { configured: false }, headers: undefined });
-    expect(await processAiRequest({ method: 'GET' }, {})).toEqual({ status: 200, body: { configured: false }, headers: undefined });
+    expect(await processAiRequest({ method: 'GET' }, env)).toEqual({ status: 200, body: { configured: true, provider: 'gemini' }, headers: undefined });
+    expect(await processAiRequest({ method: 'GET' }, { AI_API_KEY: 'unrelated-provider-key' })).toEqual({ status: 200, body: { configured: false, provider: 'gemini' }, headers: undefined });
+    expect(await processAiRequest({ method: 'GET' }, {})).toEqual({ status: 200, body: { configured: false, provider: 'gemini' }, headers: undefined });
   });
 
   it('rejects unauthenticated and unsupported requests', async () => {

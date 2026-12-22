@@ -16,14 +16,15 @@ export function Assistant() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState<'checking' | 'ready' | 'missing' | 'error'>('checking');
+  const [statusError, setStatusError] = useState('');
   const [retryable, setRetryable] = useState(false);
   const chatRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const checkStatus = async () => {
-    setStatus('checking');
+    setStatus('checking'); setStatusError('');
     try { const result = await getAiStatus(); setStatus(result.configured ? 'ready' : 'missing'); }
-    catch { setStatus('error'); }
+    catch (error) { setStatus('error'); setStatusError(getErrorMessage(error) || 'Không thể kết nối dịch vụ AI. Vui lòng thử lại.'); }
   };
 
   useEffect(() => { void checkStatus(); }, []);
@@ -68,7 +69,7 @@ export function Assistant() {
       </section>
 
       {status === 'missing' && <div role="status" className="lifeos-panel flex flex-col gap-3 border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between"><span>Gemini chưa được cấu hình trên máy chủ. Quản trị viên cần thiết lập <code className="font-semibold">GEMINI_API_KEY</code>; khóa không được đặt trong frontend.</span><button type="button" onClick={checkStatus} className="font-semibold underline">Kiểm tra lại</button></div>}
-      {status === 'error' && <div role="alert" className="lifeos-panel flex flex-col gap-3 border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200 sm:flex-row sm:items-center sm:justify-between"><span>Không thể kết nối dịch vụ AI. Vui lòng thử lại.</span><button type="button" onClick={checkStatus} className="font-semibold underline">Thử lại</button></div>}
+      {status === 'error' && <div role="alert" className="lifeos-panel flex flex-col gap-3 border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200 sm:flex-row sm:items-center sm:justify-between"><span>{statusError || 'Không thể kết nối dịch vụ AI. Vui lòng thử lại.'}</span><button type="button" onClick={checkStatus} className="font-semibold underline">Thử lại</button></div>}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
         <section className="lifeos-panel flex min-h-[560px] flex-col overflow-hidden" aria-label="Trò chuyện với AI">
