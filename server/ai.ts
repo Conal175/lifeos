@@ -14,11 +14,15 @@ const MAX_MESSAGES = 12;
 const MAX_BODY_BYTES = 32 * 1024;
 const RATE_LIMIT = 15;
 const RATE_WINDOW = 60_000;
-const PROVIDER_TIMEOUT = 15_000;
+const PROVIDER_TIMEOUT = 20_000;
+const AUTH_TIMEOUT = 10_000;
 const DIAGNOSTIC_TIMEOUT = 8_000;
 const DIAGNOSTIC_CACHE = 60_000;
+const RETRY_DELAY = 300;
+const TRANSIENT_PROVIDER_STATUSES = [408, 500, 502, 503, 504];
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
-const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_GEMINI_MODEL = DEFAULT_GEMINI_MODEL;
 const rateStore = new Map<string, { count: number; resetAt: number }>();
 const diagnosticCache = new WeakMap<AiFetcher, { model: string; expiresAt: number; promise: Promise<AiResult> }>();
 const systemPrompt = 'Bạn là trợ lý Life OS, hỗ trợ bằng tiếng Việt. Hãy trả lời ngắn gọn, thực tế, có bước hành động khi phù hợp. Giúp lập kế hoạch, quản lý công việc, thói quen và tài chính cá nhân ở mức tổng quát. Không tự nhận có quyền truy cập dữ liệu cá nhân, không tự thực hiện thao tác trong ứng dụng, không đưa lời khuyên đầu tư/y tế/pháp lý chắc chắn. Nếu thiếu dữ liệu, hãy hỏi thêm thay vì suy đoán.';
@@ -58,33 +62,70 @@ function transportFailure(error: unknown): ProviderFailure {
   return { code: 'AI_NETWORK_ERROR', message: `Không thể kết nối từ máy chủ Life OS tới Gemini (mạng/DNS/TLS${code ? `: ${code}` : ''}). Vui lòng thử lại.` };
 }
 
-async function fetchWithTimeout(fetcher: AiFetcher, url: string, init: RequestInit, timeout: number) {
+async function fetchWithTimeout<T>(fetcher: AiFetcher, url: string, init: RequestInit, timeout: number, read: (response: Response, signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
-  try { return await fetcher(url, { ...init, signal: controller.signal }); }
-  catch (error) { if (controller.signal.aborted) throw new AiTimeoutError(); throw error; }
-  finally { clearTimeout(timer); }
+  let onAbort: () => void = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new AiTimeoutError());
+    controller.signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    const response = await Promise.race([fetcher(url, { ...init, signal: controller.signal }), aborted]);
+    return await read(response, controller.signal);
+  } catch (error) { if (controller.signal.aborted || timeoutError(error)) throw new AiTimeoutError(); throw error; }
+  finally { clearTimeout(timer); controller.signal.removeEventListener('abort', onAbort); }
 }
 
-async function fetchProvider(fetcher: AiFetcher, url: string, init: RequestInit): Promise<Response> {
+async function providerJson(response: Response, signal?: AbortSignal): Promise<unknown> {
+  let onAbort: (() => void) | undefined;
+  const aborted = signal ? new Promise<never>((_, reject) => {
+    onAbort = () => reject(new AiTimeoutError());
+    if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true });
+  }) : undefined;
+  try { return await (aborted ? Promise.race([response.json(), aborted]) : response.json()); }
+  catch (error) { if (signal?.aborted || timeoutError(error)) throw new AiTimeoutError(); return null; }
+  finally { if (signal && onAbort) signal.removeEventListener('abort', onAbort); }
+}
+
+async function fetchProvider(fetcher: AiFetcher, url: string, init: RequestInit, attempts = 2): Promise<{ response: Response; data: unknown }> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const response = await fetchWithTimeout(fetcher, url, init, PROVIDER_TIMEOUT);
-      if (attempt < 1 && [408, 500, 502, 503, 504].includes(response.status)) {
-        await response.body?.cancel().catch(() => {});
-        await new Promise(resolve => setTimeout(resolve, 300));
+      const result = await fetchWithTimeout(fetcher, url, init, PROVIDER_TIMEOUT, async (response, signal) => {
+        if (!response.ok && response.status !== 400 && response.status !== 403) {
+          void response.body?.cancel().catch(() => {});
+          return { response, data: null };
+        }
+        return { response, data: await providerJson(response, signal) };
+      });
+      if (attempt < attempts - 1 && (TRANSIENT_PROVIDER_STATUSES.includes(result.response.status) || result.response.ok && result.data === null)) {
+        await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
         continue;
       }
-      return response;
+      return result;
     } catch (error) {
-      if (attempt >= 1) throw error;
-      await new Promise(resolve => setTimeout(resolve, 300));
+      if (attempt >= attempts - 1) throw error;
+      await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
     }
   }
 }
 
-async function providerJson(response: Response): Promise<unknown> {
-  try { return await response.json(); } catch { return null; }
+function fallbackConfig(config: ProviderConfig, env: AiEnvironment): ProviderConfig | null {
+  if (!config.native || config.model !== 'gemini-3.8-flash' || new URL(config.url).hostname !== 'generativelanguage.googleapis.com') return null;
+  return providerConfig({ ...env, AI_API_URL: '', AI_MODEL: FALLBACK_GEMINI_MODEL });
+}
+
+async function requestProvider(config: ProviderConfig, env: AiEnvironment, key: string, messages: AiMessage[], fetcher: AiFetcher) {
+  const fallback = fallbackConfig(config, env);
+  const init = (target: ProviderConfig): RequestInit => ({ method: 'POST', headers: providerHeaders(target, key), body: JSON.stringify(providerPayload(target, messages)) });
+  try {
+    const primary = await fetchProvider(fetcher, config.url, init(config), fallback ? 1 : 2);
+    if (fallback && (primary.data === null && primary.response.ok || primary.response.status === 404 || TRANSIENT_PROVIDER_STATUSES.includes(primary.response.status))) return fetchProvider(fetcher, fallback.url, init(fallback), 1);
+    return primary;
+  } catch (error) {
+    if (fallback) return fetchProvider(fetcher, fallback.url, init(fallback), 1);
+    throw error;
+  }
 }
 
 function providerFailure(status: number, data: unknown): ProviderFailure {
@@ -119,14 +160,15 @@ function providerHeaders(config: ProviderConfig, key: string): Record<string, st
 
 function providerPayload(config: ProviderConfig, messages: AiMessage[]) {
   if (config.native) {
-    const thinking = /^gemini-[34](?:[.-]|$)/.test(config.model) ? { thinkingLevel: 'low' } : /^gemini-2\.5(?:[.-]|$)/.test(config.model) ? { thinkingBudget: 1024 } : undefined;
+    // Flash-Lite defaults to minimal thinking; preserve that low-latency default.
+    const thinking = config.model === 'gemini-3.5-flash-lite' ? undefined : /^gemini-[34](?:[.-]|$)/.test(config.model) ? { thinkingLevel: 'low' } : /^gemini-2\.5(?:[.-]|$)/.test(config.model) ? { thinkingBudget: 1024 } : undefined;
     return {
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: messages.map(message => ({ role: message.role === 'assistant' ? 'model' : 'user', parts: [{ text: message.content }] })),
       generationConfig: { maxOutputTokens: 2048, ...(thinking ? { thinkingConfig: thinking } : {}) },
     };
   }
-  return { model: config.model, messages: [{ role: 'system', content: systemPrompt }, ...messages], max_tokens: 2048, stream: false, ...(new URL(config.url).hostname === 'generativelanguage.googleapis.com' ? { reasoning_effort: 'low' } : {}) };
+  return { model: config.model, messages: [{ role: 'system', content: systemPrompt }, ...messages], max_tokens: 2048, stream: false, ...(new URL(config.url).hostname === 'generativelanguage.googleapis.com' && config.model !== 'gemini-3.5-flash-lite' ? { reasoning_effort: 'low' } : {}) };
 }
 
 function providerReply(data: unknown): { text: string; failure?: ProviderFailure } {
@@ -165,8 +207,7 @@ async function diagnoseProvider(config: ProviderConfig, key: string, fetcher: Ai
   if (cached && cached.model === config.model && cached.expiresAt > now()) return cached.promise;
   const promise = (async (): Promise<AiResult> => {
     try {
-      const response = await fetchWithTimeout(fetcher, config.metadataUrl!, { headers: { 'x-goog-api-key': key, Accept: 'application/json' }, cache: 'no-store' }, DIAGNOSTIC_TIMEOUT);
-      const data = await providerJson(response);
+      const { response, data } = await fetchWithTimeout(fetcher, config.metadataUrl!, { headers: { 'x-goog-api-key': key, Accept: 'application/json' }, cache: 'no-store' }, DIAGNOSTIC_TIMEOUT, async (response, signal) => ({ response, data: await providerJson(response, signal) }));
       if (!response.ok) {
         const failure = providerFailure(response.status, data);
         return json(200, { configured: true, provider: 'gemini', diagnostic: { status: 'error', generationTested: false, code: failure.code, httpStatus: failure.httpStatus, message: failure.message } });
@@ -204,7 +245,8 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
     if (!key) return json(200, { configured: false, provider: 'gemini', diagnostic: { status: 'not_configured', generationTested: false } });
     const config = providerConfig(env);
     if (!config) return json(200, { configured: true, provider: 'gemini', diagnostic: { status: 'error', generationTested: false, code: 'AI_URL_INVALID' } });
-    return diagnoseProvider(config, key, fetcher, now);
+    const result = await diagnoseProvider(config, key, fetcher, now);
+    return { ...result, body: { ...result.body, model: config.model } };
   }
   if (method !== 'POST') return json(405, { error: 'Phương thức không được hỗ trợ.', code: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET, POST' });
 
@@ -219,12 +261,14 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
 
   let userId: string;
   try {
-    const auth = await fetchWithTimeout(fetcher, `${supabaseUrl}/auth/v1/user`, { headers: { Authorization: `Bearer ${token}`, apikey: supabaseKey }, cache: 'no-store' }, 10_000);
-    if (auth.status === 401 || auth.status === 403) return json(401, { error: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', code: 'AUTH_EXPIRED' });
-    if (!auth.ok) return json(503, { error: 'Không thể xác thực phiên đăng nhập lúc này.', code: 'AUTH_UNAVAILABLE' });
-    const user = await auth.json() as { id?: string };
-    if (!user.id) return json(401, { error: 'Phiên đăng nhập không hợp lệ.', code: 'AUTH_INVALID' });
-    userId = user.id;
+    const { status, data } = await fetchWithTimeout(fetcher, `${supabaseUrl}/auth/v1/user`, { headers: { Authorization: `Bearer ${token}`, apikey: supabaseKey }, cache: 'no-store' }, AUTH_TIMEOUT, async (response, signal) => {
+      if (!response.ok) { void response.body?.cancel().catch(() => {}); return { status: response.status, data: null }; }
+      return { status: response.status, data: await providerJson(response, signal) };
+    });
+    if (status === 401 || status === 403) return json(401, { error: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', code: 'AUTH_EXPIRED' });
+    if (status < 200 || status >= 300 || data === null) return json(503, { error: 'Không thể xác thực phiên đăng nhập lúc này.', code: 'AUTH_UNAVAILABLE' });
+    if (!isObject(data) || typeof data.id !== 'string' || !data.id) return json(401, { error: 'Phiên đăng nhập không hợp lệ.', code: 'AUTH_INVALID' });
+    userId = data.id;
   } catch { return json(503, { error: 'Không thể xác thực phiên đăng nhập lúc này.', code: 'AUTH_UNAVAILABLE' }); }
 
   const apiKey = getApiKey(env);
@@ -240,13 +284,13 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
   rateStore.set(userId, current && current.resetAt > time ? { ...current, count: current.count + 1 } : { count: 1, resetAt: time + RATE_WINDOW });
 
   let response: Response;
+  let data: unknown;
   try {
-    response = await fetchProvider(fetcher, config.url, { method: 'POST', headers: providerHeaders(config, apiKey), body: JSON.stringify(providerPayload(config, messages)) });
+    ({ response, data } = await requestProvider(config, env, apiKey, messages, fetcher));
   } catch (error) {
     const failure = transportFailure(error);
     return json(502, { error: failure.message, code: failure.code });
   }
-  const data = await providerJson(response);
   if (!response.ok) {
     const failure = providerFailure(response.status, data);
     return json(response.status === 429 ? 429 : response.status === 400 || response.status === 404 || response.status >= 500 ? 502 : 503, { error: failure.message, code: failure.code });

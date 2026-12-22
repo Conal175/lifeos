@@ -62,5 +62,38 @@ describe('AI client', () => {
     await expect(getAiStatus()).rejects.toThrow('API AI trả dữ liệu không hợp lệ');
     vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await expect(getAiStatus()).rejects.toThrow('Không thể kết nối API AI');
+    vi.mocked(getSession).mockResolvedValue({ access_token: 'session-token' } as any);
+    vi.mocked(fetch).mockResolvedValueOnce(response(null));
+    await expect(sendAiMessage([{ role: 'user', content: 'Xin chào' }])).rejects.toThrow('Trợ lý AI không trả về nội dung hợp lệ');
+  });
+
+  it('waits up to 55 seconds for chat including the response body', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(getSession).mockResolvedValue({ access_token: 'session-token' } as any);
+      const stalled = response({});
+      vi.spyOn(stalled, 'json').mockImplementation(() => new Promise(() => {}));
+      vi.mocked(fetch).mockResolvedValue(stalled);
+      const result = sendAiMessage([{ role: 'user', content: 'Xin chào' }]);
+      const assertion = expect(result).rejects.toThrow('API AI không phản hồi kịp thời');
+      await vi.advanceTimersByTimeAsync(54_999);
+      expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await assertion;
+      expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps the shorter health timeout and handles a stalled body', async () => {
+    vi.useFakeTimers();
+    try {
+      const stalled = response({});
+      vi.spyOn(stalled, 'json').mockImplementation(() => new Promise(() => {}));
+      vi.mocked(fetch).mockResolvedValue(stalled);
+      const result = getAiStatus();
+      const assertion = expect(result).rejects.toThrow('API AI không phản hồi kịp thời');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await assertion;
+    } finally { vi.useRealTimers(); }
   });
 });

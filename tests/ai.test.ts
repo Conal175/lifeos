@@ -73,14 +73,23 @@ describe('AI API', () => {
     expect(JSON.stringify(result)).not.toContain('provider-secret');
   });
 
-  it('defaults to the stable Gemini Flash model and ignores unrelated provider keys', async () => {
+  it('defaults to the low-latency Gemini Flash-Lite model and ignores unrelated provider keys', async () => {
     const fetcher = provider('gemini-default-user');
     const request = post({ messages }, { GEMINI_API_KEY: 'gemini-key', AI_API_KEY: 'legacy-key', AI_MODEL: '' });
     expect((await processAiRequest(request, request.env, fetcher)).status).toBe(200);
     const [url, init] = fetcher.mock.calls[1];
-    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
     expect((init?.headers as Record<string, string>)['x-goog-api-key']).toBe('gemini-key');
-    expect(JSON.parse(init?.body as string).generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'low' });
+    expect(JSON.parse(init?.body as string).generationConfig).toEqual({ maxOutputTokens: 2048 });
+  });
+
+  it('honors an explicitly configured Gemini 3.8 model when it succeeds', async () => {
+    const fetcher = provider('gemini-explicit-user');
+    const request = post({ messages }, { AI_MODEL: 'gemini-3.8-flash' });
+    expect((await processAiRequest(request, request.env, fetcher)).status).toBe(200);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[1][0]).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
+    expect(JSON.parse(fetcher.mock.calls[1][1]?.body as string).generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'low' });
   });
 
   it('maps assistant history to the native model role and supports Gemini 2.5 thinking', async () => {
@@ -168,6 +177,108 @@ describe('AI API', () => {
     expect(calls).toBe(2);
   });
 
+  it('falls back from explicit Gemini 3.8 to Flash-Lite after a timeout without duplicating retries', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn<AiFetcher>(async (input, init) => {
+        if (String(input).includes('/auth/v1/user')) return new Response(JSON.stringify({ id: 'fallback-timeout-user' }));
+        if (String(input).includes('gemini-3.8-flash')) return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true }));
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Phản hồi dự phòng' }] } }] }));
+      });
+      const request = post({ messages }, { AI_MODEL: 'gemini-3.8-flash' });
+      const result = processAiRequest(request, request.env, fetcher);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await result).toEqual({ status: 200, body: { reply: 'Phản hồi dự phòng' }, headers: undefined });
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(fetcher.mock.calls[2][0]).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
+      expect(JSON.parse(fetcher.mock.calls[2][1]?.body as string).generationConfig).toEqual({ maxOutputTokens: 2048 });
+      expect((fetcher.mock.calls[2][1]?.headers as Record<string, string>)['x-goog-api-key']).toBe('provider-secret');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('falls back for a missing, transient or malformed explicit Gemini 3.8 response', async () => {
+    for (const [index, primary] of [new Response('{}', { status: 404 }), new Response('{}', { status: 503 }), new Response('invalid-json')].entries()) {
+      const fetcher = vi.fn<AiFetcher>(async (input) => {
+        if (String(input).includes('/auth/v1/user')) return new Response(JSON.stringify({ id: `fallback-status-${index}` }));
+        if (String(input).includes('gemini-3.8-flash')) return primary;
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Dự phòng' }] } }] }));
+      });
+      const request = post({ messages }, { AI_MODEL: 'gemini-3.8-flash' });
+      expect((await processAiRequest(request, request.env, fetcher)).body.reply).toBe('Dự phòng');
+      expect(fetcher).toHaveBeenCalledTimes(3);
+    }
+  });
+
+  it('uses the fallback for a transport failure and stops if the fallback is quota-limited', async () => {
+    const fetcher = vi.fn<AiFetcher>(async (input) => {
+      if (String(input).includes('/auth/v1/user')) return new Response(JSON.stringify({ id: 'fallback-network-user' }));
+      if (String(input).includes('gemini-3.8-flash')) throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+      return new Response('{}', { status: 429 });
+    });
+    const request = post({ messages }, { AI_MODEL: 'gemini-3.8-flash' });
+    expect(await processAiRequest(request, request.env, fetcher)).toMatchObject({ status: 429, body: { code: 'PROVIDER_RATE_LIMITED' } });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher.mock.calls[2][0]).toContain('gemini-3.5-flash-lite');
+  });
+
+  it('does not fall back for definitive Gemini errors or for a custom proxy', async () => {
+    for (const [index, status] of [400, 403, 429].entries()) {
+      const fetcher = vi.fn<AiFetcher>(async (input) => String(input).includes('/auth/v1/user') ? new Response(JSON.stringify({ id: `definitive-${index}` })) : new Response(JSON.stringify({ error: { status: 'PERMISSION_DENIED' } }), { status }));
+      const request = post({ messages }, { AI_MODEL: 'gemini-3.8-flash' });
+      expect((await processAiRequest(request, request.env, fetcher)).status).toBeGreaterThanOrEqual(400);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    }
+    const proxy = vi.fn<AiFetcher>(async (input) => String(input).includes('/auth/v1/user') ? new Response(JSON.stringify({ id: 'custom-proxy-fallback-user' })) : new Response('{}', { status: 503 }));
+    const request = post({ messages }, { AI_MODEL: 'gemini-3.8-flash', AI_API_URL: 'https://ai.example.test/v1/models/gemini-3.8-flash:generateContent' });
+    expect((await processAiRequest(request, request.env, proxy)).body.code).toBe('AI_UNAVAILABLE');
+    expect(proxy).toHaveBeenCalledTimes(3);
+    expect(proxy.mock.calls.slice(1).every(([url]) => String(url).startsWith('https://ai.example.test/'))).toBe(true);
+  });
+
+  it('bounds the default model to two attempts including a stalled response body', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn<AiFetcher>(async (input) => {
+        if (String(input).includes('/auth/v1/user')) return new Response(JSON.stringify({ id: 'stalled-body-user' }));
+        const response = new Response('{}');
+        vi.spyOn(response, 'json').mockImplementation(() => new Promise(() => {}));
+        return response;
+      });
+      const request = post({ messages }, { AI_MODEL: '' });
+      const result = processAiRequest(request, request.env, fetcher);
+      await vi.advanceTimersByTimeAsync(40_299);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await result).toMatchObject({ status: 502, body: { code: 'AI_TIMEOUT' } });
+      expect(fetcher.mock.calls.slice(1).every(([url]) => String(url).includes('gemini-3.5-flash-lite'))).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('times out stalled Supabase and metadata bodies without contacting the provider', async () => {
+    vi.useFakeTimers();
+    try {
+      const auth = vi.fn<AiFetcher>(async () => {
+        const response = new Response('{}');
+        vi.spyOn(response, 'json').mockImplementation(() => new Promise(() => {}));
+        return response;
+      });
+      const request = post();
+      const authResult = processAiRequest(request, request.env, auth);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await authResult).toMatchObject({ status: 503, body: { code: 'AUTH_UNAVAILABLE' } });
+      expect(auth).toHaveBeenCalledTimes(1);
+      const diagnostic = vi.fn<AiFetcher>(async () => {
+        const response = new Response('{}');
+        vi.spyOn(response, 'json').mockImplementation(() => new Promise(() => {}));
+        return response;
+      });
+      const diagnosticResult = processAiRequest({ method: 'GET', diagnostic: true }, { ...env, AI_MODEL: '' }, diagnostic);
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(await diagnosticResult).toMatchObject({ status: 200, body: { model: 'gemini-3.5-flash-lite', diagnostic: { status: 'error', generationTested: false, code: 'AI_TIMEOUT' } } });
+      expect(diagnostic).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('reports safety and output limit instead of an empty response', async () => {
     for (const [data, code] of [
       [{ promptFeedback: { blockReason: 'SAFETY' } }, 'AI_CONTENT_BLOCKED'],
@@ -180,13 +291,13 @@ describe('AI API', () => {
   });
 
   it('checks model metadata without inference and caches the diagnostic', async () => {
-    const fetcher = vi.fn<AiFetcher>(async () => new Response(JSON.stringify({ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }), { status: 200 }));
+    const fetcher = vi.fn<AiFetcher>(async () => new Response(JSON.stringify({ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }), { status: 200 }));
     const request = { method: 'GET', diagnostic: true };
     const now = () => 1_000_000;
     const first = await processAiRequest(request, { ...env, AI_MODEL: '' }, fetcher, now);
-    expect(first.body).toEqual({ configured: true, provider: 'gemini', diagnostic: { status: 'reachable', generationTested: false, httpStatus: 200 } });
+    expect(first.body).toEqual({ configured: true, provider: 'gemini', model: 'gemini-3.5-flash-lite', diagnostic: { status: 'reachable', generationTested: false, httpStatus: 200 } });
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(fetcher.mock.calls[0][0]).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash');
+    expect(fetcher.mock.calls[0][0]).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite');
     expect((fetcher.mock.calls[0][1]?.headers as Record<string, string>)['x-goog-api-key']).toBe('provider-secret');
     expect(fetcher.mock.calls[0][1]?.method).toBeUndefined();
     expect(await processAiRequest(request, { ...env, AI_MODEL: '' }, fetcher, now)).toEqual(first);
