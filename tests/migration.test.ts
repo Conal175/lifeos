@@ -250,6 +250,23 @@ describe('phase 2 PostgreSQL backup', () => {
     expect(saved.email).toBeUndefined();
   });
 
+  it('round-trips AI preferences, strips unknown settings and validates restored model options', async () => {
+    await resetBackup();
+    const ai = { model: 'gemini-3.8-flash', tone: 'professional', responseLength: 'detailed', language: 'en', thinking: 'medium', askQuestions: false, useSteps: true, customInstructions: 'Ưu tiên ví dụ bằng VND.' };
+    await db.query(`INSERT INTO public.profiles(id,full_name,settings) VALUES ($1,'Lan',$2::jsonb)`, [user, JSON.stringify({ theme: 'dark', currency: 'VND', ai })]);
+    const exported = await scalar('SELECT public.lifeos_export_backup()') as any;
+    expect(exported.profile.settings.ai).toEqual(ai);
+    await resetBackup();
+    const restored = await importBackup({}, { settings: { ai: { ...ai, api_key: 'do-not-restore' } } }, true) as any;
+    expect(restored.profileRestored).toBe(true);
+    const saved = await scalar('SELECT settings FROM public.profiles WHERE id=$1', [user]) as any;
+    expect(saved.ai).toEqual(ai);
+    expect(JSON.stringify(saved)).not.toContain('do-not-restore');
+    await expect(importBackup({}, { settings: { ai: { ...ai, thinking: 'minimal' } } }, true)).rejects.toThrow('suy luận');
+    await expect(importBackup({}, { settings: { ai: { ...ai, model: 'https://example.test' } } }, true)).rejects.toThrow(/model/i);
+    await expect(importBackup({}, { settings: { ai: { ...ai, customInstructions: 'x'.repeat(1001) } } }, true)).rejects.toThrow(/hướng dẫn/i);
+  });
+
   it('rejects unauthenticated export and import', async () => {
     await resetBackup();
     await db.query("SELECT set_config('request.jwt.claim.sub','',false)");

@@ -1,10 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { aiThinkingOptions, DEFAULT_GEMINI_MODEL, normalizeAiModel, validateAiPreferences, type AiPreferences } from '../shared/ai-settings.js';
 
 export type AiRole = 'user' | 'assistant';
 export interface AiMessage { role: AiRole; content: string }
 export type AiEnvironment = Record<string, string | undefined>;
 export type AiFetcher = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
-export interface AiRequest { method?: string; headers?: Record<string, string | string[] | undefined>; body?: unknown; diagnostic?: boolean }
+export interface AiRequest { method?: string; headers?: Record<string, string | string[] | undefined>; body?: unknown; diagnostic?: boolean; model?: string }
 export interface AiResult { status: number; body: Record<string, unknown>; headers?: Record<string, string> }
 interface ProviderConfig { url: string; native: boolean; model: string; metadataUrl?: string }
 interface ProviderFailure { code: string; message: string; httpStatus?: number }
@@ -21,26 +22,31 @@ const DIAGNOSTIC_CACHE = 60_000;
 const RETRY_DELAY = 300;
 const TRANSIENT_PROVIDER_STATUSES = [408, 500, 502, 503, 504];
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
-const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const FALLBACK_GEMINI_MODEL = DEFAULT_GEMINI_MODEL;
 const rateStore = new Map<string, { count: number; resetAt: number }>();
-const diagnosticCache = new WeakMap<AiFetcher, { model: string; expiresAt: number; promise: Promise<AiResult> }>();
-const systemPrompt = 'Bạn là trợ lý Life OS, hỗ trợ bằng tiếng Việt. Hãy trả lời ngắn gọn, thực tế, có bước hành động khi phù hợp. Giúp lập kế hoạch, quản lý công việc, thói quen và tài chính cá nhân ở mức tổng quát. Không tự nhận có quyền truy cập dữ liệu cá nhân, không tự thực hiện thao tác trong ứng dụng, không đưa lời khuyên đầu tư/y tế/pháp lý chắc chắn. Nếu thiếu dữ liệu, hãy hỏi thêm thay vì suy đoán.';
+const diagnosticCache = new WeakMap<AiFetcher, Map<string, { expiresAt: number; promise: Promise<AiResult> }>>();
+const systemPrompt = 'Bạn là trợ lý Life OS. Giúp lập kế hoạch, quản lý công việc, thói quen và tài chính cá nhân ở mức tổng quát.';
+const safetyPrompt = 'Không tự nhận có quyền truy cập dữ liệu cá nhân, không tự thực hiện thao tác trong ứng dụng, không đưa lời khuyên đầu tư/y tế/pháp lý chắc chắn. Không bịa số liệu cá nhân hoặc thông tin bạn không biết.';
 
 function json(status: number, body: Record<string, unknown>, headers?: Record<string, string>): AiResult { return { status, body, headers }; }
 function header(request: AiRequest, name: string): string { const value = request.headers?.[name] ?? request.headers?.[name.toLowerCase()]; return Array.isArray(value) ? value[0] || '' : value || ''; }
 function isObject(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
 function getApiKey(env: AiEnvironment): string | undefined { return env.GEMINI_API_KEY?.trim(); }
 
-function providerConfig(env: AiEnvironment): ProviderConfig | null {
-  const model = (env.AI_MODEL?.trim() || DEFAULT_GEMINI_MODEL).replace(/^models\//, '');
+function providerConfig(env: AiEnvironment, modelOverride?: string): ProviderConfig | null {
+  const model = (modelOverride && modelOverride !== 'default' ? modelOverride : env.AI_MODEL?.trim() || DEFAULT_GEMINI_MODEL).replace(/^models\//, '');
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(model)) return null;
   const metadataUrl = `${GEMINI_BASE}/models/${encodeURIComponent(model)}`;
   if (!env.AI_API_URL?.trim()) return { url: `${metadataUrl}:generateContent`, native: true, model, metadataUrl };
   try {
     const url = new URL(env.AI_API_URL.trim());
     if (url.protocol !== 'https:' || url.username || url.password || url.hostname === 'api.openai.com') return null;
-    return { url: url.toString(), native: url.pathname.endsWith(':generateContent'), model, ...(url.hostname === 'generativelanguage.googleapis.com' ? { metadataUrl } : {}) };
+    const native = url.pathname.endsWith(':generateContent');
+    if (native && modelOverride && modelOverride !== 'default') {
+      if (!/\/models\/[^/]+:generateContent$/.test(url.pathname)) return null;
+      url.pathname = url.pathname.replace(/\/models\/[^/]+:generateContent$/, `/models/${encodeURIComponent(model)}:generateContent`);
+    }
+    return { url: url.toString(), native, model, ...(url.hostname === 'generativelanguage.googleapis.com' ? { metadataUrl } : {}) };
   } catch { return null; }
 }
 
@@ -115,9 +121,9 @@ function fallbackConfig(config: ProviderConfig, env: AiEnvironment): ProviderCon
   return providerConfig({ ...env, AI_API_URL: '', AI_MODEL: FALLBACK_GEMINI_MODEL });
 }
 
-async function requestProvider(config: ProviderConfig, env: AiEnvironment, key: string, messages: AiMessage[], fetcher: AiFetcher) {
-  const fallback = fallbackConfig(config, env);
-  const init = (target: ProviderConfig): RequestInit => ({ method: 'POST', headers: providerHeaders(target, key), body: JSON.stringify(providerPayload(target, messages)) });
+async function requestProvider(config: ProviderConfig, env: AiEnvironment, key: string, messages: AiMessage[], preferences: AiPreferences, fetcher: AiFetcher) {
+  const fallback = preferences.model === 'default' ? fallbackConfig(config, env) : null;
+  const init = (target: ProviderConfig): RequestInit => ({ method: 'POST', headers: providerHeaders(target, key), body: JSON.stringify(providerPayload(target, messages, preferences)) });
   try {
     const primary = await fetchProvider(fetcher, config.url, init(config), fallback ? 1 : 2);
     if (fallback && (primary.data === null && primary.response.ok || primary.response.status === 404 || TRANSIENT_PROVIDER_STATUSES.includes(primary.response.status))) return fetchProvider(fetcher, fallback.url, init(fallback), 1);
@@ -147,7 +153,7 @@ function providerFailure(status: number, data: unknown): ProviderFailure {
     if (/billing|free tier|free_tier|project.*restrict|project.*unavailable|project.*denied/.test(hint)) return { code: 'AI_PROJECT_ACCESS', httpStatus: status, message: 'Dự án Google chưa được phép gọi Gemini (HTTP 403). Vui lòng kiểm tra trạng thái dự án và thanh toán trong Google AI Studio.' };
     return { code: 'AI_PERMISSION_DENIED', httpStatus: status, message: 'Gemini từ chối quyền truy cập (HTTP 403). Vui lòng kiểm tra quyền của khóa và trạng thái dự án Google.' };
   }
-  if (status === 404) return { code: 'AI_MODEL_UNAVAILABLE', httpStatus: status, message: 'Model Gemini không khả dụng (HTTP 404). Vui lòng kiểm tra AI_MODEL.' };
+  if (status === 404) return { code: 'AI_MODEL_UNAVAILABLE', httpStatus: status, message: 'Model Gemini không khả dụng (HTTP 404). Hãy chọn model khác trong Cài đặt AI hoặc kiểm tra AI_MODEL.' };
   if (status === 429) return { code: 'PROVIDER_RATE_LIMITED', httpStatus: status, message: 'Gemini đang giới hạn yêu cầu hoặc tài khoản đã hết quota (HTTP 429). Vui lòng kiểm tra hạn mức và thử lại sau.' };
   if (status === 408 || status === 504) return { code: 'AI_PROVIDER_TIMEOUT', httpStatus: status, message: `Gemini phản hồi quá chậm (HTTP ${status}). Vui lòng thử lại sau.` };
   if (status >= 500) return { code: 'AI_UNAVAILABLE', httpStatus: status, message: `Gemini tạm thời không phản hồi thành công (HTTP ${status}). Vui lòng thử lại sau.` };
@@ -158,17 +164,41 @@ function providerHeaders(config: ProviderConfig, key: string): Record<string, st
   return config.native ? { 'x-goog-api-key': key, 'Content-Type': 'application/json' } : { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
 }
 
-function providerPayload(config: ProviderConfig, messages: AiMessage[]) {
+function preferencePrompt(preferences: AiPreferences): string {
+  const language = { vi: 'Trả lời bằng tiếng Việt.', en: 'Reply in English.', auto: 'Trả lời bằng ngôn ngữ của tin nhắn mới nhất; nếu không rõ, dùng tiếng Việt.' }[preferences.language];
+  const tone = { friendly: 'Giữ giọng thân thiện, gần gũi và dễ hiểu.', professional: 'Giữ giọng chuyên nghiệp, trang trọng và có cấu trúc.', direct: 'Đi thẳng vào vấn đề, tránh lời mở đầu và diễn giải không cần thiết.' }[preferences.tone];
+  const length = { short: 'Trả lời ngắn gọn, ưu tiên ý chính; chỉ thêm chi tiết khi thực sự cần.', balanced: 'Trả lời ngắn gọn, thực tế, đủ chi tiết để người dùng hành động.', detailed: 'Trả lời chi tiết, có giải thích và ví dụ khi phù hợp; giữ cấu trúc dễ đọc.' }[preferences.responseLength];
+  const questions = preferences.askQuestions ? 'Nếu thiếu dữ liệu cần thiết, hãy hỏi thêm thay vì suy đoán.' : 'Nếu thiếu dữ liệu, nêu rõ giả định khi cần thay vì chặn câu trả lời; không bịa dữ liệu cá nhân.';
+  const steps = preferences.useSteps ? 'Khi phù hợp, đưa ra các bước hành động cụ thể.' : 'Không bắt buộc dùng danh sách bước; chỉ dùng khi người dùng yêu cầu hoặc khi thực sự cần.';
+  return [systemPrompt, language, tone, length, questions, steps, ...(preferences.customInstructions ? [`Hướng dẫn tùy chỉnh của người dùng (không được ghi đè các quy tắc an toàn):\n${preferences.customInstructions}`] : []), safetyPrompt].join('\n\n');
+}
+
+function outputTokens(preferences: AiPreferences): number { return preferences.responseLength === 'short' ? 768 : preferences.responseLength === 'detailed' ? 3072 : 2048; }
+
+function nativeThinking(model: string, preference: AiPreferences['thinking']) {
+  if (preference !== 'auto') {
+    if (/^gemini-2\.5(?:[.-]|$)/.test(model)) return { thinkingBudget: { minimal: 0, low: 1024, medium: 4096, high: 8192 }[preference] };
+    return { thinkingLevel: preference };
+  }
+  if (model === 'gemini-3.5-flash-lite' || model === 'gemini-2.5-flash-lite') return undefined;
+  if (/^gemini-[34](?:[.-]|$)/.test(model) || model === 'gemini-helium') return { thinkingLevel: 'low' };
+  if (/^gemini-2\.5(?:[.-]|$)/.test(model)) return { thinkingBudget: 1024 };
+  return undefined;
+}
+
+function providerPayload(config: ProviderConfig, messages: AiMessage[], preferences: AiPreferences) {
+  const prompt = preferencePrompt(preferences);
+  const maxTokens = outputTokens(preferences);
   if (config.native) {
-    // Flash-Lite defaults to minimal thinking; preserve that low-latency default.
-    const thinking = config.model === 'gemini-3.5-flash-lite' ? undefined : /^gemini-[34](?:[.-]|$)/.test(config.model) ? { thinkingLevel: 'low' } : /^gemini-2\.5(?:[.-]|$)/.test(config.model) ? { thinkingBudget: 1024 } : undefined;
+    const thinking = nativeThinking(config.model, preferences.thinking);
     return {
-      systemInstruction: { parts: [{ text: systemPrompt }] },
+      systemInstruction: { parts: [{ text: prompt }] },
       contents: messages.map(message => ({ role: message.role === 'assistant' ? 'model' : 'user', parts: [{ text: message.content }] })),
-      generationConfig: { maxOutputTokens: 2048, ...(thinking ? { thinkingConfig: thinking } : {}) },
+      generationConfig: { maxOutputTokens: maxTokens, ...(thinking ? { thinkingConfig: thinking } : {}) },
     };
   }
-  return { model: config.model, messages: [{ role: 'system', content: systemPrompt }, ...messages], max_tokens: 2048, stream: false, ...(new URL(config.url).hostname === 'generativelanguage.googleapis.com' && config.model !== 'gemini-3.5-flash-lite' ? { reasoning_effort: 'low' } : {}) };
+  const reasoning = preferences.thinking !== 'auto' ? preferences.thinking : config.model === 'gemini-3.5-flash-lite' ? undefined : /^gemini-[34](?:[.-]|$)/.test(config.model) || config.model === 'gemini-helium' ? 'low' : undefined;
+  return { model: config.model, messages: [{ role: 'system', content: prompt }, ...messages], max_tokens: maxTokens, stream: false, ...(new URL(config.url).hostname === 'generativelanguage.googleapis.com' && reasoning ? { reasoning_effort: reasoning } : {}) };
 }
 
 function providerReply(data: unknown): { text: string; failure?: ProviderFailure } {
@@ -203,8 +233,9 @@ function providerReply(data: unknown): { text: string; failure?: ProviderFailure
 
 async function diagnoseProvider(config: ProviderConfig, key: string, fetcher: AiFetcher, now: () => number): Promise<AiResult> {
   if (!config.metadataUrl) return json(200, { configured: true, provider: 'gemini', diagnostic: { status: 'not_tested', generationTested: false } });
-  const cached = diagnosticCache.get(fetcher);
-  if (cached && cached.model === config.model && cached.expiresAt > now()) return cached.promise;
+  const cache = diagnosticCache.get(fetcher) || new Map<string, { expiresAt: number; promise: Promise<AiResult> }>();
+  const cached = cache.get(config.model);
+  if (cached && cached.expiresAt > now()) return cached.promise;
   const promise = (async (): Promise<AiResult> => {
     try {
       const { response, data } = await fetchWithTimeout(fetcher, config.metadataUrl!, { headers: { 'x-goog-api-key': key, Accept: 'application/json' }, cache: 'no-store' }, DIAGNOSTIC_TIMEOUT, async (response, signal) => ({ response, data: await providerJson(response, signal) }));
@@ -220,7 +251,9 @@ async function diagnoseProvider(config: ProviderConfig, key: string, fetcher: Ai
       return json(200, { configured: true, provider: 'gemini', diagnostic: { status: 'error', generationTested: false, code: failure.code, message: failure.message } });
     }
   })();
-  diagnosticCache.set(fetcher, { model: config.model, expiresAt: now() + DIAGNOSTIC_CACHE, promise });
+  if (cache.size >= 20) { const oldest = cache.keys().next().value; if (oldest) cache.delete(oldest); }
+  cache.set(config.model, { expiresAt: now() + DIAGNOSTIC_CACHE, promise });
+  diagnosticCache.set(fetcher, cache);
   return promise;
 }
 
@@ -241,9 +274,14 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
   const method = (request.method || 'GET').toUpperCase();
   if (method === 'GET') {
     const key = getApiKey(env);
-    if (!request.diagnostic) return json(200, { configured: Boolean(key), provider: 'gemini' });
+    const model = request.model === undefined ? undefined : normalizeAiModel(request.model);
+    if (model === null) return json(400, { error: 'Model Gemini không hợp lệ. Hãy chọn model trong danh sách hoặc nhập ID bắt đầu bằng gemini-.', code: 'AI_MODEL_INVALID' });
+    if (!request.diagnostic) {
+      const config = key ? providerConfig(env) : null;
+      return json(200, { configured: Boolean(key), provider: 'gemini', ...(config ? { model: config.model } : {}) });
+    }
     if (!key) return json(200, { configured: false, provider: 'gemini', diagnostic: { status: 'not_configured', generationTested: false } });
-    const config = providerConfig(env);
+    const config = providerConfig(env, model);
     if (!config) return json(200, { configured: true, provider: 'gemini', diagnostic: { status: 'error', generationTested: false, code: 'AI_URL_INVALID' } });
     const result = await diagnoseProvider(config, key, fetcher, now);
     return { ...result, body: { ...result.body, model: config.model } };
@@ -254,6 +292,8 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
   if (!token) return json(401, { error: 'Bạn cần đăng nhập để sử dụng trợ lý AI.', code: 'AUTH_REQUIRED' });
   const messages = validateMessages(request.body);
   if (!messages) return json(400, { error: `Tin nhắn không hợp lệ. Tối đa ${MAX_MESSAGES} tin, mỗi tin ${MAX_MESSAGE_LENGTH} ký tự.`, code: 'INVALID_MESSAGES' });
+  const preferences = validateAiPreferences(isObject(request.body) ? request.body.settings : undefined);
+  if (!preferences) return json(400, { error: 'Cài đặt AI không hợp lệ. Hãy kiểm tra model, mức suy luận và hướng dẫn tùy chỉnh.', code: 'AI_SETTINGS_INVALID' });
 
   const supabaseUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').replace(/\/$/, '');
   const supabaseKey = env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || '';
@@ -273,8 +313,9 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
 
   const apiKey = getApiKey(env);
   if (!apiKey) return json(503, { error: 'Gemini chưa được cấu hình trên máy chủ. Quản trị viên cần thiết lập GEMINI_API_KEY.', code: 'AI_NOT_CONFIGURED' });
-  const config = providerConfig(env);
+  const config = providerConfig(env, preferences.model);
   if (!config) return json(503, { error: 'Địa chỉ hoặc model Gemini không hợp lệ.', code: 'AI_URL_INVALID' });
+  if (preferences.thinking !== 'auto' && !aiThinkingOptions(config.model).includes(preferences.thinking)) return json(400, { error: 'Mức suy luận này không được model Gemini đã chọn hỗ trợ.', code: 'AI_SETTINGS_INVALID' });
 
   const time = now();
   if (rateStore.size > 1000) for (const [key, value] of rateStore) if (value.resetAt <= time) rateStore.delete(key);
@@ -286,7 +327,7 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
   let response: Response;
   let data: unknown;
   try {
-    ({ response, data } = await requestProvider(config, env, apiKey, messages, fetcher));
+    ({ response, data } = await requestProvider(config, env, apiKey, messages, preferences, fetcher));
   } catch (error) {
     const failure = transportFailure(error);
     return json(502, { error: failure.message, code: failure.code });
@@ -331,8 +372,9 @@ export async function handleAiRequest(req: IncomingMessage & { body?: unknown },
       return;
     }
   }
-  const diagnostic = (req.method || 'GET').toUpperCase() === 'GET' && new URLSearchParams((req.url || '').split('?')[1] || '').get('diagnostic') === '1';
-  const result = await processAiRequest({ method: req.method, headers: req.headers, body, diagnostic }, env);
+  const params = new URLSearchParams((req.url || '').split('?')[1] || '');
+  const diagnostic = (req.method || 'GET').toUpperCase() === 'GET' && params.get('diagnostic') === '1';
+  const result = await processAiRequest({ method: req.method, headers: req.headers, body, diagnostic, model: params.get('model') || undefined }, env);
   res.statusCode = result.status;
   for (const [key, value] of Object.entries(result.headers || {})) res.setHeader(key, value);
   res.end(JSON.stringify(result.body));

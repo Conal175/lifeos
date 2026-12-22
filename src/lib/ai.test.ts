@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getAiStatus, sendAiMessage } from './ai';
+import { checkAiModel, getAiStatus, sendAiMessage } from './ai';
+import { DEFAULT_AI_PREFERENCES } from '../../shared/ai-settings';
 import { getSession } from './supabase';
 
 vi.mock('./supabase', () => ({ getSession: vi.fn() }));
@@ -31,6 +32,23 @@ describe('AI client', () => {
     expect(url).toBe('/api/ai-chat');
     expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer session-token');
     expect(JSON.parse(init?.body as string)).toEqual({ messages: history.slice(-12) });
+  });
+
+  it('sends validated per-user settings and reports the effective default model', async () => {
+    vi.mocked(getSession).mockResolvedValue({ access_token: 'session-token' } as any);
+    vi.mocked(fetch).mockResolvedValueOnce(response({ configured: true, provider: 'gemini', model: 'gemini-3.5-flash-lite' })).mockResolvedValueOnce(response({ reply: 'OK' }));
+    expect(await getAiStatus()).toMatchObject({ model: 'gemini-3.5-flash-lite' });
+    const settings = { ...DEFAULT_AI_PREFERENCES, model: 'gemini-helium', tone: 'professional' as const };
+    expect(await sendAiMessage([{ role: 'user', content: 'Xin chào' }], settings)).toBe('OK');
+    expect(JSON.parse(vi.mocked(fetch).mock.calls[1][1]?.body as string)).toEqual({ messages: [{ role: 'user', content: 'Xin chào' }], settings });
+  });
+
+  it('checks a selected model without generating content', async () => {
+    vi.mocked(fetch).mockResolvedValue(response({ configured: true, provider: 'gemini', model: 'gemini-helium', diagnostic: { status: 'reachable', generationTested: false, httpStatus: 200 } }));
+    expect(await checkAiModel('models/gemini-helium')).toMatchObject({ model: 'gemini-helium', diagnostic: { status: 'reachable', generationTested: false } });
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/ai-chat?diagnostic=1&model=gemini-helium');
+    await expect(checkAiModel('https://example.test')).rejects.toThrow('Model Gemini không hợp lệ');
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('surfaces safe Vietnamese API errors and rejects HTML fallback', async () => {

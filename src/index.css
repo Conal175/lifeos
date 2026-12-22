@@ -6,6 +6,7 @@
 .lifeos-panel { border: 1px solid #e2e8f0; border-radius: 1.25rem; background: #fff; box-shadow: 0 4px 18px -12px rgb(15 23 42 / 22%); }
 .dark .lifeos-panel { border-color: #334155; background: #1e293b; box-shadow: 0 8px 24px -12px rgb(2 6 23 / 45%); }
 .lifeos-ai-hero { background: radial-gradient(ellipse at top right, #9333ea 0%, transparent 55%), linear-gradient(125deg, #312e81 0%, #4f46e5 60%, #6d28d9 100%); box-shadow: 0 16px 35px -22px #4338ca; }
+.lifeos-panel label:has(input[type='radio']:focus-visible) { outline: 2px solid #6366f1; outline-offset: 2px; }
 
 body {
   margin: 0;

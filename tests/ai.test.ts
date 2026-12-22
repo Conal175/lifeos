@@ -19,7 +19,7 @@ function post(body: unknown = { messages }, overrides: AiEnvironment = {}) {
 
 describe('AI API', () => {
   it('reports configuration without exposing secrets', async () => {
-    expect(await processAiRequest({ method: 'GET' }, env)).toEqual({ status: 200, body: { configured: true, provider: 'gemini' }, headers: undefined });
+    expect(await processAiRequest({ method: 'GET' }, env)).toEqual({ status: 200, body: { configured: true, provider: 'gemini', model: 'test-model' }, headers: undefined });
     expect(await processAiRequest({ method: 'GET' }, { AI_API_KEY: 'unrelated-provider-key' })).toEqual({ status: 200, body: { configured: false, provider: 'gemini' }, headers: undefined });
     expect(await processAiRequest({ method: 'GET' }, {})).toEqual({ status: 200, body: { configured: false, provider: 'gemini' }, headers: undefined });
   });
@@ -81,6 +81,45 @@ describe('AI API', () => {
     expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
     expect((init?.headers as Record<string, string>)['x-goog-api-key']).toBe('gemini-key');
     expect(JSON.parse(init?.body as string).generationConfig).toEqual({ maxOutputTokens: 2048 });
+  });
+
+  it('applies per-user model and customization settings without forwarding other data', async () => {
+    const fetcher = provider('preferences-user');
+    const settings = { model: 'gemini-helium', tone: 'professional', responseLength: 'detailed', language: 'en', thinking: 'medium', askQuestions: false, useSteps: false, customInstructions: 'Prefer VND examples.' };
+    const request = post({ messages, settings, userData: 'must-not-be-forwarded' }, { AI_MODEL: '' });
+    expect((await processAiRequest(request, request.env, fetcher)).status).toBe(200);
+    const [url, init] = fetcher.mock.calls[1];
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent');
+    const payload = JSON.parse(init?.body as string);
+    expect(payload.generationConfig).toEqual({ maxOutputTokens: 3072, thinkingConfig: { thinkingLevel: 'medium' } });
+    expect(payload.systemInstruction.parts[0].text).toContain('Reply in English.');
+    expect(payload.systemInstruction.parts[0].text).toContain('Prefer VND examples.');
+    expect(payload.systemInstruction.parts[0].text).toContain('Không bịa số liệu cá nhân');
+    expect(payload.systemInstruction.parts[0].text).toContain('Không bắt buộc dùng danh sách bước');
+    expect(JSON.stringify(payload)).not.toContain('must-not-be-forwarded');
+  });
+
+  it('validates user settings before authentication and rejects unsupported combinations', async () => {
+    const fetcher = provider('invalid-settings-user');
+    for (const settings of [{ model: 'https://example.test/model' }, { tone: 'unknown' }, { customInstructions: 'a'.repeat(1001) }, { model: 'gemini-3.8-flash', thinking: 'minimal' }]) {
+      const request = post({ messages, settings });
+      expect((await processAiRequest(request, request.env, fetcher)).body.code).toBe('AI_SETTINGS_INVALID');
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    const request = post({ messages, settings: { model: 'default', thinking: 'minimal' } }, { AI_MODEL: 'gemini-3.8-flash' });
+    expect((await processAiRequest(request, request.env, fetcher)).body.code).toBe('AI_SETTINGS_INVALID');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not silently switch away from a model explicitly selected by a user', async () => {
+    const fetcher = vi.fn<AiFetcher>(async (input) => {
+      if (String(input).includes('/auth/v1/user')) return new Response(JSON.stringify({ id: 'explicit-model-timeout-user' }));
+      throw new DOMException('aborted', 'AbortError');
+    });
+    const request = post({ messages, settings: { model: 'gemini-3.8-flash' } }, { AI_MODEL: '' });
+    expect((await processAiRequest(request, request.env, fetcher)).body.code).toBe('AI_TIMEOUT');
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher.mock.calls.slice(1).every(([url]) => String(url).includes('gemini-3.8-flash'))).toBe(true);
   });
 
   it('honors an explicitly configured Gemini 3.8 model when it succeeds', async () => {
@@ -301,6 +340,15 @@ describe('AI API', () => {
     expect((fetcher.mock.calls[0][1]?.headers as Record<string, string>)['x-goog-api-key']).toBe('provider-secret');
     expect(fetcher.mock.calls[0][1]?.method).toBeUndefined();
     expect(await processAiRequest(request, { ...env, AI_MODEL: '' }, fetcher, now)).toEqual(first);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks a user-selected model and rejects unsafe model IDs', async () => {
+    const fetcher = vi.fn<AiFetcher>(async () => new Response(JSON.stringify({ name: 'models/gemini-helium', supportedGenerationMethods: ['generateContent'] })));
+    const result = await processAiRequest({ method: 'GET', diagnostic: true, model: 'models/gemini-helium' }, { ...env, AI_MODEL: '' }, fetcher);
+    expect(result.body).toMatchObject({ model: 'gemini-helium', diagnostic: { status: 'reachable', generationTested: false } });
+    expect(fetcher.mock.calls[0][0]).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-helium');
+    expect((await processAiRequest({ method: 'GET', diagnostic: true, model: 'https://example.test' }, env, fetcher)).body.code).toBe('AI_MODEL_INVALID');
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 

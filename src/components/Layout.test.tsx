@@ -11,6 +11,7 @@ afterEach(cleanup);
 describe('responsive navigation', () => {
   it('opens the mobile menu and closes it with Escape', () => {
     render(<MemoryRouter initialEntries={['/dashboard']}><Layout><div>Nội dung</div></Layout></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'Cài đặt AI' }).getAttribute('href')).toBe('/assistant/settings');
     const menu = screen.getByRole('button', { name: 'Mở menu' });
     fireEvent.click(menu);
     expect(menu.getAttribute('aria-expanded')).toBe('true');

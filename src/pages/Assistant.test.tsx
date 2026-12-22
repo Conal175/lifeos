@@ -1,11 +1,17 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderUi, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Assistant } from './Assistant';
 import { getAiStatus, sendAiMessage } from '../lib/ai';
 
+const app = vi.hoisted(() => ({ user: null as any }));
+vi.mock('../context/AppContext', () => ({ useApp: () => ({ user: app.user }) }));
 vi.mock('../lib/ai', () => ({ getAiStatus: vi.fn(), sendAiMessage: vi.fn() }));
 
-beforeEach(() => { vi.resetAllMocks(); vi.mocked(getAiStatus).mockResolvedValue({ configured: true }); });
+function render(ui: ReactElement) { return renderUi(<MemoryRouter>{ui}</MemoryRouter>); }
+
+beforeEach(() => { vi.resetAllMocks(); app.user = null; vi.mocked(getAiStatus).mockResolvedValue({ configured: true }); });
 afterEach(cleanup);
 
 function enterMessage(text: string) { fireEvent.change(screen.getByLabelText('Tin nhắn cho trợ lý AI'), { target: { value: text } }); }
@@ -57,6 +63,18 @@ describe('AI assistant', () => {
     enterMessage('Không gửi khi chưa cấu hình');
     expect((screen.getByRole('button', { name: 'Gửi tin nhắn' }) as HTMLButtonElement).disabled).toBe(true);
     expect(sendAiMessage).not.toHaveBeenCalled();
+  });
+
+  it('links to AI settings and sends saved preferences with new messages', async () => {
+    app.user = { settings: { ai: { model: 'gemini-helium', tone: 'professional' } } };
+    vi.mocked(sendAiMessage).mockResolvedValue('Phản hồi theo cấu hình.');
+    render(<Assistant />);
+    await screen.findByText('Đã cấu hình Gemini');
+    expect(screen.getByRole('link', { name: 'Cài đặt trợ lý AI' }).getAttribute('href')).toBe('/assistant/settings');
+    expect(screen.getByText('Gemini Helium')).toBeTruthy();
+    enterMessage('Xin chào'); fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
+    await screen.findByText('Phản hồi theo cấu hình.');
+    expect(sendAiMessage).toHaveBeenCalledWith([{ role: 'user', content: 'Xin chào' }], expect.objectContaining({ model: 'gemini-helium', tone: 'professional' }));
   });
 
   it('resets the visible conversation without sending another request', async () => {

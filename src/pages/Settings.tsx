@@ -1,7 +1,8 @@
 import { useState, useRef, type ChangeEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useApp } from '../context/AppContext';
-import { Sun, Moon, Globe, DollarSign, Calendar, Upload, Download, AlertTriangle, User, Shield } from 'lucide-react';
+import { Sun, Moon, Globe, DollarSign, Calendar, Upload, Download, AlertTriangle, User, Shield, Bot } from 'lucide-react';
 import { DataFeedback } from '../components/DataFeedback';
 import { exportCloudBackup, importCloudBackup } from '../lib/supabase';
 import { BACKUP_LABELS, BACKUP_TABLES, downloadBackup, readBackupFile, type ParsedBackup } from '../utils/backup';
@@ -119,6 +120,7 @@ export function Settings() {
             </button>
           );
         })}
+        <Link to="/assistant/settings" className="flex items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium text-gray-600 transition-colors hover:bg-white hover:text-indigo-600 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-indigo-300"><Bot className="w-4 h-4" /> Trợ lý AI</Link>
       </div>
 
       {/* Profile */}

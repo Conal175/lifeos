@@ -47,7 +47,7 @@ DECLARE
   uid uuid := auth.uid(); payload jsonb; profile jsonb; table_name text; target text; rows jsonb; row_data jsonb;
   allowed_columns text[]; keys text[]; columns_sql text; values_sql text; existing_owner uuid; affected integer;
   inserted jsonb := '{}'::jsonb; skipped jsonb := '{}'::jsonb; total_inserted integer := 0; total_skipped integer := 0; total_rows integer := 0;
-  seen text[]; row_id text; linked_amount numeric; linked_date date; linked_direction text; linked_id text; profile_restored boolean := false; clean_notifications jsonb; clean_settings jsonb; key text;
+  seen text[]; row_id text; linked_amount numeric; linked_date date; linked_direction text; linked_id text; profile_restored boolean := false; clean_notifications jsonb; clean_settings jsonb; clean_ai jsonb; ai_model text; key text;
 BEGIN
   IF uid IS NULL THEN RAISE EXCEPTION 'Bạn cần đăng nhập.' USING ERRCODE = '42501'; END IF;
   IF jsonb_typeof(p_backup) IS DISTINCT FROM 'object' OR p_backup->>'app' IS DISTINCT FROM 'lifeos' OR p_backup->>'version' IS DISTINCT FROM '1' THEN
@@ -170,6 +170,41 @@ BEGIN
       IF (profile->'settings') ? 'fiscalYearStart' AND profile->'settings'->'fiscalYearStart' <> 'null'::jsonb THEN
         IF jsonb_typeof(profile->'settings'->'fiscalYearStart') IS DISTINCT FROM 'number' OR (profile->'settings'->>'fiscalYearStart')::integer < 1 OR (profile->'settings'->>'fiscalYearStart')::integer > 12 THEN RAISE EXCEPTION 'Tháng bắt đầu năm tài chính không hợp lệ.'; END IF;
         clean_settings := clean_settings || jsonb_build_object('fiscalYearStart', profile->'settings'->'fiscalYearStart');
+      END IF;
+      IF (profile->'settings') ? 'ai' AND profile->'settings'->'ai' <> 'null'::jsonb THEN
+        IF jsonb_typeof(profile->'settings'->'ai') IS DISTINCT FROM 'object' THEN RAISE EXCEPTION 'Cài đặt AI không hợp lệ.'; END IF;
+        clean_ai := '{"model":"default","tone":"friendly","responseLength":"balanced","language":"vi","thinking":"auto","askQuestions":true,"useSteps":true,"customInstructions":""}'::jsonb;
+        IF (profile->'settings'->'ai') ? 'model' AND profile->'settings'->'ai'->'model' <> 'null'::jsonb THEN
+          IF jsonb_typeof(profile->'settings'->'ai'->'model') IS DISTINCT FROM 'string' THEN RAISE EXCEPTION 'Model AI không hợp lệ.'; END IF;
+          ai_model := lower(regexp_replace(regexp_replace(profile->'settings'->'ai'->>'model', '^[[:space:]]+|[[:space:]]+$', '', 'g'), '^models/', ''));
+          IF ai_model IS DISTINCT FROM 'default' AND ai_model !~ '^gemini-[a-z0-9][a-z0-9._-]{0,79}$' THEN RAISE EXCEPTION 'Model AI không hợp lệ.'; END IF;
+          clean_ai := jsonb_set(clean_ai, '{model}', to_jsonb(ai_model));
+        END IF;
+        FOREACH key IN ARRAY ARRAY['tone','responseLength','language','thinking'] LOOP
+          IF (profile->'settings'->'ai') ? key AND profile->'settings'->'ai'->key <> 'null'::jsonb THEN
+            IF jsonb_typeof(profile->'settings'->'ai'->key) IS DISTINCT FROM 'string' THEN RAISE EXCEPTION 'Tùy chọn AI không hợp lệ.'; END IF;
+            IF (key = 'tone' AND (profile->'settings'->'ai'->>key) NOT IN ('friendly','professional','direct')) OR
+               (key = 'responseLength' AND (profile->'settings'->'ai'->>key) NOT IN ('short','balanced','detailed')) OR
+               (key = 'language' AND (profile->'settings'->'ai'->>key) NOT IN ('vi','en','auto')) OR
+               (key = 'thinking' AND (profile->'settings'->'ai'->>key) NOT IN ('auto','minimal','low','medium','high')) THEN RAISE EXCEPTION 'Tùy chọn AI không hợp lệ.'; END IF;
+            clean_ai := jsonb_set(clean_ai, ARRAY[key], profile->'settings'->'ai'->key);
+          END IF;
+        END LOOP;
+        IF clean_ai->>'thinking' IS DISTINCT FROM 'auto' THEN
+          IF (clean_ai->>'model') IN ('gemini-3.8-flash','gemini-4-neon','gemini-4-carbon') AND (clean_ai->>'thinking') = 'minimal' THEN RAISE EXCEPTION 'Mức suy luận không được model hỗ trợ.'; END IF;
+          IF (clean_ai->>'model') NOT IN ('default','gemini-3.8-flash','gemini-4-neon','gemini-4-carbon','gemini-3.5-flash-lite','gemini-3.6-flash','gemini-helium','gemini-2.5-flash-lite','gemini-2.5-flash') THEN RAISE EXCEPTION 'Mức suy luận không được model hỗ trợ.'; END IF;
+        END IF;
+        FOREACH key IN ARRAY ARRAY['askQuestions','useSteps'] LOOP
+          IF (profile->'settings'->'ai') ? key AND profile->'settings'->'ai'->key <> 'null'::jsonb THEN
+            IF jsonb_typeof(profile->'settings'->'ai'->key) IS DISTINCT FROM 'boolean' THEN RAISE EXCEPTION 'Tùy chọn AI không hợp lệ.'; END IF;
+            clean_ai := jsonb_set(clean_ai, ARRAY[key], profile->'settings'->'ai'->key);
+          END IF;
+        END LOOP;
+        IF (profile->'settings'->'ai') ? 'customInstructions' AND profile->'settings'->'ai'->'customInstructions' <> 'null'::jsonb THEN
+          IF jsonb_typeof(profile->'settings'->'ai'->'customInstructions') IS DISTINCT FROM 'string' OR length(btrim(profile->'settings'->'ai'->>'customInstructions')) > 1000 THEN RAISE EXCEPTION 'Hướng dẫn AI không hợp lệ (tối đa 1.000 ký tự).'; END IF;
+          clean_ai := jsonb_set(clean_ai, '{customInstructions}', to_jsonb(btrim(profile->'settings'->'ai'->>'customInstructions')));
+        END IF;
+        clean_settings := jsonb_set(clean_settings, '{ai}', clean_ai);
       END IF;
       IF clean_settings = '{}'::jsonb THEN clean_settings := NULL; END IF;
     END IF;

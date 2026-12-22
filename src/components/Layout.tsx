@@ -8,7 +8,7 @@ import {
   LayoutDashboard, Wallet, CheckSquare,
   BookOpen, FileBarChart, Settings, Bell,
   Menu, X, LogOut, User, Moon, Sun, Globe,
-  ChevronDown, ChevronRight, Sparkles, Bot
+  ChevronDown, ChevronRight, Sparkles, Bot, Settings2
 } from 'lucide-react';
 
 interface NavGroup {
@@ -49,6 +49,7 @@ const navGroups: NavGroup[] = [
 const standaloneItems = [
   { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard, emoji: '🏠' },
   { label: 'Trợ lý AI', path: '/assistant', icon: Bot, emoji: '🤖' },
+  { label: 'Cài đặt AI', path: '/assistant/settings', icon: Settings2, emoji: '⚙️' },
 ];
 
 const standaloneItems2 = [

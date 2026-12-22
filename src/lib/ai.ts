@@ -1,7 +1,9 @@
 import { getSession } from './supabase';
+import { normalizeAiModel, validateAiPreferences, type AiPreferences } from '../../shared/ai-settings';
 
 export interface ChatMessage { role: 'user' | 'assistant'; content: string }
-export interface AiStatus { configured: boolean; provider?: 'gemini' }
+export interface AiStatus { configured: boolean; provider?: 'gemini'; model?: string }
+export interface AiDiagnostic extends AiStatus { diagnostic: { status: 'reachable' | 'error' | 'not_configured' | 'not_tested'; generationTested: boolean; code?: string; httpStatus?: number; message?: string } }
 
 async function readResponse(response: Response) {
   const contentType = response.headers.get('content-type') || '';
@@ -23,7 +25,7 @@ async function readResponse(response: Response) {
   return data;
 }
 
-async function requestApi(init: RequestInit, timeout: number): Promise<any> {
+async function requestApi(init: RequestInit, timeout: number, path = '/api/ai-chat'): Promise<any> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   let received = false;
@@ -33,7 +35,7 @@ async function requestApi(init: RequestInit, timeout: number): Promise<any> {
     controller.signal.addEventListener('abort', onAbort, { once: true });
   });
   try {
-    const response = await Promise.race([fetch('/api/ai-chat', { ...init, signal: controller.signal }), aborted]);
+    const response = await Promise.race([fetch(path, { ...init, signal: controller.signal }), aborted]);
     received = true;
     return await Promise.race([readResponse(response), aborted]);
   } catch (error) {
@@ -47,15 +49,26 @@ export async function getAiStatus(): Promise<AiStatus> {
   const data = await requestApi({ headers: { Accept: 'application/json' }, cache: 'no-store' }, 10_000);
   if (typeof data?.configured !== 'boolean') throw new Error('API AI trả dữ liệu không hợp lệ. Vui lòng kiểm tra bản triển khai Vercel.');
   if (data.provider && data.provider !== 'gemini') throw new Error('API AI chưa dùng Gemini. Vui lòng triển khai lại bản mới nhất.');
-  return { configured: data.configured, ...(data.provider === 'gemini' ? { provider: 'gemini' as const } : {}) };
+  return { configured: data.configured, ...(data.provider === 'gemini' ? { provider: 'gemini' as const } : {}), ...(typeof data.model === 'string' ? { model: data.model } : {}) };
 }
 
-export async function sendAiMessage(messages: ChatMessage[]): Promise<string> {
+export async function checkAiModel(model = 'default'): Promise<AiDiagnostic> {
+  const selected = normalizeAiModel(model);
+  if (!selected) throw new Error('Model Gemini không hợp lệ. Hãy nhập ID bắt đầu bằng gemini-.');
+  const path = `/api/ai-chat?diagnostic=1${selected === 'default' ? '' : `&model=${encodeURIComponent(selected)}`}`;
+  const data = await requestApi({ headers: { Accept: 'application/json' }, cache: 'no-store' }, 10_000, path);
+  if (typeof data?.configured !== 'boolean' || !data.diagnostic || !['reachable', 'error', 'not_configured', 'not_tested'].includes(data.diagnostic.status) || typeof data.diagnostic.generationTested !== 'boolean') throw new Error('API AI trả dữ liệu kiểm tra model không hợp lệ. Vui lòng thử lại.');
+  return data as AiDiagnostic;
+}
+
+export async function sendAiMessage(messages: ChatMessage[], preferences?: AiPreferences): Promise<string> {
   const session = await getSession();
   if (!session?.access_token) throw new Error('Bạn cần đăng nhập để sử dụng trợ lý AI.');
+  const settings = preferences === undefined ? undefined : validateAiPreferences(preferences);
+  if (preferences !== undefined && !settings) throw new Error('Cài đặt AI không hợp lệ. Vui lòng kiểm tra model và hướng dẫn tùy chỉnh.');
   const data = await requestApi({
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${session.access_token}` },
-    body: JSON.stringify({ messages: messages.slice(-12) }),
+    body: JSON.stringify({ messages: messages.slice(-12), ...(settings ? { settings } : {}) }),
   }, 55_000);
   if (typeof data?.reply !== 'string' || !data.reply.trim()) throw new Error('Trợ lý AI không trả về nội dung hợp lệ. Vui lòng thử lại.');
   return data.reply.trim();

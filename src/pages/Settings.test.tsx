@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Settings } from './Settings';
 import { exportCloudBackup, importCloudBackup } from '../lib/supabase';
@@ -13,7 +14,7 @@ vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQue
 vi.mock('../lib/supabase', () => ({ exportCloudBackup: vi.fn(), importCloudBackup: vi.fn() }));
 vi.mock('../utils/backup', async importOriginal => ({ ...await importOriginal<typeof import('../utils/backup')>(), downloadBackup: vi.fn(() => 'lifeos-backup.json') }));
 
-function dataTab() { render(<Settings />); fireEvent.click(screen.getByRole('button', { name: 'Dữ liệu' })); }
+function dataTab() { render(<MemoryRouter><Settings /></MemoryRouter>); fireEvent.click(screen.getByRole('button', { name: 'Dữ liệu' })); }
 function choose(contents: string) { fireEvent.change(screen.getByLabelText('Chọn tệp sao lưu JSON'), { target: { files: [new File([contents], 'backup.json', { type: 'application/json' })] } }); }
 const contents = JSON.stringify({ app: 'lifeos', version: 1, data: { notes: [{ id: 'n1', title: 'Ghi chú' }] }, profile: { full_name: 'Lan' } });
 

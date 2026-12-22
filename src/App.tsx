@@ -6,6 +6,7 @@ import { Layout } from './components/Layout';
 import { Auth } from './pages/Auth';
 import { Dashboard } from './pages/Dashboard';
 import { Assistant } from './pages/Assistant';
+import { AiSettings } from './pages/AiSettings';
 import { Finance } from './pages/Finance';
 import { Budgets } from './pages/Budgets';
 import { Goals } from './pages/Goals';
@@ -77,6 +78,8 @@ function AppRoutes() {
       <Route path="/auth" element={isAuthenticated ? <Navigate to="/dashboard" replace /> : <Auth />} />
       <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
       <Route path="/assistant" element={<ProtectedRoute><Assistant /></ProtectedRoute>} />
+      <Route path="/assistant/settings" element={<ProtectedRoute><AiSettings /></ProtectedRoute>} />
+      <Route path="/ai-settings" element={<Navigate to="/assistant/settings" replace />} />
       <Route path="/finance" element={<ProtectedRoute><Finance /></ProtectedRoute>} />
       <Route path="/budgets" element={<ProtectedRoute><Budgets /></ProtectedRoute>} />
       <Route path="/goals" element={<ProtectedRoute><Goals /></ProtectedRoute>} />

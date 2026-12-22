@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BACKUP_TABLES, MAX_BACKUP_BYTES, parseBackup, readBackupFile } from './backup';
+import { DEFAULT_AI_PREFERENCES } from '../../shared/ai-settings';
 
 const note = { id: 'n1', title: 'Ghi chú', content: 'Nội dung', pinned: false };
 const backup = (data: Record<string, unknown>, profile?: unknown) => JSON.stringify({ app: 'lifeos', version: 1, data, ...(profile === undefined ? {} : { profile }) });
@@ -36,6 +37,17 @@ describe('Life OS backup parsing', () => {
     expect(result.backup.data.events?.[0]).toEqual({ id: 'e', title: 'Sự kiện', date: '2026-12-21', end_date: '2026-12-21' });
     expect(result.backup.data.tasks?.[0]).toEqual({ id: 't', title: 'Công việc' });
     expect(result.backup.data.debts?.[0].paid_amount).toBe(100);
+  });
+
+  it('preserves and validates AI preferences in profile backups without unknown fields', () => {
+    const ai = { ...DEFAULT_AI_PREFERENCES, model: 'gemini-helium', customInstructions: 'Ưu tiên VND.' };
+    const result = parseBackup(backup({}, { settings: { theme: 'dark', ai: { ...ai, apiKey: 'do-not-restore' } } }));
+    expect(result.backup.profile?.settings).toEqual({ theme: 'dark', ai });
+    expect(JSON.stringify(result.backup)).not.toContain('do-not-restore');
+    expect(parseBackup(backup({}, { settings: { ai: { model: 'gemini-3.8-flash' } } })).backup.profile?.settings?.ai).toEqual({ ...DEFAULT_AI_PREFERENCES, model: 'gemini-3.8-flash' });
+    expect(() => parseBackup(backup({}, { settings: { ai: { model: 'https://example.test' } } }))).toThrow('AI');
+    expect(() => parseBackup(backup({}, { settings: { ai: { model: 'gemini-3.8-flash', thinking: 'minimal' } } }))).toThrow('AI');
+    expect(() => parseBackup(backup({}, { settings: { ai: { customInstructions: 'x'.repeat(1001) } } }))).toThrow('AI');
   });
 
   it('accepts an explicitly empty backup', () => {
