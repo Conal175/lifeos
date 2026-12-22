@@ -15,7 +15,11 @@ async function readResponse(response: Response) {
   let data: any;
   try { data = await response.json(); }
   catch { throw new Error(`API AI trả JSON không hợp lệ (HTTP ${response.status}). Vui lòng thử lại.`); }
-  if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : `API AI trả lỗi HTTP ${response.status}. Vui lòng thử lại.`);
+  if (!response.ok) {
+    const message = typeof data?.error === 'string' ? data.error : `API AI trả lỗi HTTP ${response.status}. Vui lòng thử lại.`;
+    const code = typeof data?.code === 'string' && /^(AI_|PROVIDER_)[A-Z0-9_]+$/.test(data.code) ? ` (Mã: ${data.code})` : '';
+    throw new Error(`${message}${code}`);
+  }
   return data;
 }
 
@@ -43,7 +47,7 @@ export async function sendAiMessage(messages: ChatMessage[]): Promise<string> {
   const response = await requestApi({
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${session.access_token}` },
     body: JSON.stringify({ messages: messages.slice(-12) }),
-  }, 40_000);
+  }, 48_000);
   const data = await readResponse(response);
   if (typeof data.reply !== 'string' || !data.reply.trim()) throw new Error('Trợ lý AI không trả về nội dung hợp lệ. Vui lòng thử lại.');
   return data.reply.trim();

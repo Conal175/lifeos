@@ -13,7 +13,7 @@ function enterMessage(text: string) { fireEvent.change(screen.getByLabelText('Ti
 describe('AI assistant', () => {
   it('shows a quick prompt without sending it automatically', async () => {
     render(<Assistant />);
-    await screen.findByText('Sẵn sàng hỗ trợ');
+    await screen.findByText('Đã cấu hình Gemini');
     fireEvent.click(screen.getByRole('button', { name: 'Lập kế hoạch hôm nay' }));
     expect((screen.getByLabelText('Tin nhắn cho trợ lý AI') as HTMLTextAreaElement).value).toContain('3 việc');
     expect(sendAiMessage).not.toHaveBeenCalled();
@@ -22,7 +22,7 @@ describe('AI assistant', () => {
   it('sends user content and renders the assistant reply', async () => {
     vi.mocked(sendAiMessage).mockResolvedValue('Bắt đầu với việc quan trọng nhất.');
     render(<Assistant />);
-    await screen.findByText('Sẵn sàng hỗ trợ');
+    await screen.findByText('Đã cấu hình Gemini');
     enterMessage('Giúp tôi lên kế hoạch');
     fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
     expect(await screen.findByText('Bắt đầu với việc quan trọng nhất.')).toBeTruthy();
@@ -32,7 +32,7 @@ describe('AI assistant', () => {
   it('preserves a failed message and retries without duplicating it', async () => {
     vi.mocked(sendAiMessage).mockRejectedValueOnce(new Error('Không thể kết nối dịch vụ AI.')).mockResolvedValueOnce('Đã thử lại.');
     render(<Assistant />);
-    await screen.findByText('Sẵn sàng hỗ trợ');
+    await screen.findByText('Đã cấu hình Gemini');
     enterMessage('Tin nhắn thử');
     fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
@@ -47,7 +47,7 @@ describe('AI assistant', () => {
     render(<Assistant />);
     expect((await screen.findByRole('alert')).textContent).toContain('Không tìm thấy API AI (404)');
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
-    expect(await screen.findByText('Sẵn sàng hỗ trợ')).toBeTruthy();
+    expect(await screen.findByText('Đã cấu hình Gemini')).toBeTruthy();
   });
 
   it('disables sending when the server has no AI key', async () => {
@@ -62,7 +62,7 @@ describe('AI assistant', () => {
   it('resets the visible conversation without sending another request', async () => {
     vi.mocked(sendAiMessage).mockResolvedValue('Phản hồi.');
     render(<Assistant />);
-    await screen.findByText('Sẵn sàng hỗ trợ');
+    await screen.findByText('Đã cấu hình Gemini');
     enterMessage('Xin chào'); fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
     await screen.findByText('Phản hồi.');
     fireEvent.click(screen.getByRole('button', { name: 'Cuộc trò chuyện mới' }));

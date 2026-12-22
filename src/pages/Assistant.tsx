@@ -75,7 +75,7 @@ export function Assistant() {
         <section className="lifeos-panel flex min-h-[560px] flex-col overflow-hidden" aria-label="Trò chuyện với AI">
           <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-700/70">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-600 dark:bg-indigo-900/40 dark:text-indigo-300"><Bot className="h-5 w-5" /></div>
-            <div><h2 className="font-semibold text-slate-900 dark:text-white">Life OS AI · Gemini</h2><p className="text-xs text-slate-500 dark:text-slate-400">{status === 'ready' ? 'Sẵn sàng hỗ trợ' : status === 'checking' ? 'Đang kiểm tra dịch vụ' : 'Chưa sẵn sàng'}</p></div>
+            <div><h2 className="font-semibold text-slate-900 dark:text-white">Life OS AI · Gemini</h2><p className="text-xs text-slate-500 dark:text-slate-400">{status === 'ready' ? 'Đã cấu hình Gemini' : status === 'checking' ? 'Đang kiểm tra dịch vụ' : 'Chưa sẵn sàng'}</p></div>
           </div>
           <div ref={chatRef} className="h-[400px] space-y-4 overflow-y-auto p-5 sm:h-[460px] lg:h-[500px]" aria-live="polite">
             {messages.length === 0 && <div className="mx-auto flex h-full min-h-72 max-w-md flex-col items-center justify-center text-center"><div className="mb-4 flex h-16 w-16 items-center justify-center rounded-3xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-white shadow-lg shadow-indigo-500/25"><Sparkles className="h-7 w-7" /></div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Bạn muốn bắt đầu từ đâu?</h3><p className="mt-2 text-sm text-slate-500 dark:text-slate-400">Chọn một gợi ý hoặc nhập câu hỏi của bạn. Trợ lý không tự đọc dữ liệu cá nhân.</p></div>}

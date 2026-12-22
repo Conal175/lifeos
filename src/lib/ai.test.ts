@@ -40,6 +40,12 @@ describe('AI client', () => {
     await expect(getAiStatus()).rejects.toThrow('API AI trả trang HTML thay vì JSON (HTTP 200)');
   });
 
+  it('shows safe Gemini diagnostic codes returned by the server', async () => {
+    vi.mocked(getSession).mockResolvedValue({ access_token: 'session-token' } as any);
+    vi.mocked(fetch).mockResolvedValue(response({ error: 'Gemini không phản hồi trong thời gian cho phép.', code: 'AI_TIMEOUT' }, 502));
+    await expect(sendAiMessage([{ role: 'user', content: 'Xin chào' }])).rejects.toThrow('Mã: AI_TIMEOUT');
+  });
+
   it('distinguishes route, protection and provider errors', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response('not found', { status: 404, headers: { 'Content-Type': 'text/plain' } }));
     await expect(getAiStatus()).rejects.toThrow('Không tìm thấy API AI (404)');
