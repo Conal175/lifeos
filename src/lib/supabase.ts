@@ -30,6 +30,18 @@ export const signIn = async (email: string, password: string) => {
   if (error) throw error; return data;
 };
 
+export const requestPasswordReset = async (email: string, redirectTo: string) => {
+  if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
+  const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+  if (error) throw error;
+};
+
+export const setNewPassword = async (password: string) => {
+  if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) throw error;
+};
+
 export const signOut = async () => {
   if (!isSupabaseConfigured()) return;
   const { error } = await supabase.auth.signOut();

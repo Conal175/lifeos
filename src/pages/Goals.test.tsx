@@ -18,6 +18,14 @@ vi.mock('../hooks/useData', () => ({ useTableData: (table: string) => ({ data: t
 afterEach(() => { cleanup(); historyError = null; refetchHistory.mockReset(); });
 
 describe('Savings history', () => {
+  it('shows the remaining amount and can fill it before confirming a deposit', () => {
+    render(<Goals />);
+    expect(screen.getByText('Còn 700 ₫')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Nạp tiền' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Nạp phần còn lại (700 ₫)' }));
+    expect((screen.getByLabelText('Số tiền nạp hoặc rút') as HTMLInputElement).value).toBe('700');
+  });
+
   it('shows only this fund’s deposits and withdrawals, newest first', () => {
     render(<Goals />);
     fireEvent.click(screen.getByRole('button', { name: 'Lịch sử nạp/rút' }));

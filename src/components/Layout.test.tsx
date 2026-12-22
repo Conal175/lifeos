@@ -3,12 +3,23 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Layout } from './Layout';
 
-vi.mock('../context/AppContext', () => ({ useApp: () => ({ user: { name: 'Lan', email: 'lan@example.test', avatar: 0 }, logout: vi.fn(), theme: 'light', toggleTheme: vi.fn(), language: 'vi', setLanguage: vi.fn(), retryProfile: vi.fn() }) }));
+vi.mock('../context/AppContext', () => ({ useApp: () => ({ user: { id: 'user-1', name: 'Lan', email: 'lan@example.test', avatar: 0 }, logout: vi.fn(), theme: 'light', toggleTheme: vi.fn(), language: 'vi', setLanguage: vi.fn(), retryProfile: vi.fn() }) }));
 vi.mock('../hooks/useData', () => ({ useTableData: () => ({ data: [], error: null, refetch: vi.fn() }) }));
 
 afterEach(cleanup);
 
 describe('responsive navigation', () => {
+  it('exposes grouped links and mobile quick navigation', () => {
+    render(<MemoryRouter initialEntries={['/dashboard']}><Layout><div>Nội dung</div></Layout></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'Giao dịch' }).getAttribute('href')).toBe('/finance');
+    expect(screen.getByRole('link', { name: 'Tổng quan' }).getAttribute('href')).toBe('/dashboard');
+    expect(screen.getByRole('link', { name: 'Lịch' }).getAttribute('href')).toBe('/calendar');
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm nhanh' }));
+    expect(screen.getByRole('dialog', { name: 'Thêm nhanh' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Thêm nhanh' })).toBeNull();
+  });
+
   it('opens the mobile menu and closes it with Escape', () => {
     render(<MemoryRouter initialEntries={['/dashboard']}><Layout><div>Nội dung</div></Layout></MemoryRouter>);
     expect(screen.getByRole('link', { name: 'Cài đặt AI' }).getAttribute('href')).toBe('/assistant/settings');

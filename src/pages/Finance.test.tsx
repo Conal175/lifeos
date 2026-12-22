@@ -5,12 +5,24 @@ import { Finance } from './Finance';
 const addRecord = vi.fn();
 const refetch = vi.fn();
 let fetchError: Error | null = null;
+let budgets: { category: string; name: string }[] = [];
 vi.mock('../context/AppContext', () => ({ useApp: () => ({ user: { id: 'user-1' } }) }));
-vi.mock('../hooks/useData', () => ({ useTableData: (table: string) => ({ data: [], isLoading: false, addRecord, updateRecord: vi.fn(), deleteRecord: vi.fn(), error: table === 'transactions' ? fetchError : null, mutationError: addRecord.mock.calls.length ? new Error('Failed to fetch') : null, isSaving: false, refetch }) }));
+vi.mock('../hooks/useData', () => ({ useTableData: (table: string) => ({ data: table === 'budgets' ? budgets : [], isLoading: false, addRecord, updateRecord: vi.fn(), deleteRecord: vi.fn(), error: table === 'transactions' ? fetchError : null, mutationError: addRecord.mock.calls.length ? new Error('Failed to fetch') : null, isSaving: false, refetch }) }));
 
-afterEach(() => { cleanup(); addRecord.mockReset(); refetch.mockReset(); fetchError = null; });
+afterEach(() => { cleanup(); addRecord.mockReset(); refetch.mockReset(); fetchError = null; budgets = []; });
 
 describe('Finance form', () => {
+  it('uses a loaded budget category rather than the initial placeholder', async () => {
+    addRecord.mockResolvedValue(true);
+    const { rerender } = render(<Finance />);
+    budgets = [{ category: 'Ăn uống', name: 'Ăn uống' }]; rerender(<Finance />);
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm giao dịch' }));
+    expect((screen.getByLabelText('Danh mục giao dịch') as HTMLSelectElement).value).toBe('Ăn uống');
+    fireEvent.change(screen.getByPlaceholderText('Số tiền *'), { target: { value: '123' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Thêm giao dịch' })[1]);
+    await waitFor(() => expect(addRecord).toHaveBeenCalledWith(expect.objectContaining({ category: 'Ăn uống' })));
+  });
+
   it('keeps entered data and the modal open when saving fails', async () => {
     addRecord.mockResolvedValue(false);
     render(<Finance />);

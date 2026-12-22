@@ -120,6 +120,7 @@ export function Goals() {
                 <div className="flex justify-between mb-2"><span className="text-sm dark:text-gray-400">Tiến độ</span><span className="font-bold" style={{ color: goal.color }}>{percentage.toFixed(1)}%</span></div>
                 <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3 mb-3"><div className="h-3 rounded-full" style={{ width: `${Math.min(percentage, 100)}%`, backgroundColor: goal.color }} /></div>
                 <div className="flex justify-between text-sm"><span className="dark:text-gray-400">{goal.current.toLocaleString('vi-VN')} ₫</span><span className="dark:text-white font-medium">{goal.target.toLocaleString('vi-VN')} ₫</span></div>
+                <p className="mt-2 text-sm font-semibold text-indigo-600 dark:text-indigo-400">{goal.current >= goal.target ? 'Đã đạt mục tiêu' : `Còn ${Math.max(0, goal.target - goal.current).toLocaleString('vi-VN')} ₫`}</p>
               </div>
               <div className="px-4 pb-4 space-y-2">
                 <div className="flex gap-2">
@@ -158,7 +159,8 @@ export function Goals() {
           <div className="bg-white dark:bg-gray-800 rounded-2xl w-full max-w-sm p-4">
             <h2 className="text-lg font-bold mb-4 dark:text-white">{showAmountModal.type === 'deposit' ? 'Nạp tiền' : 'Rút tiền'}</h2>
             <DataFeedback mutationError={actionError} />
-            <input type="number" value={amountValue} onChange={e => { movementRequest.current = null; setAmountValue(e.target.value); }} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white mb-4" required placeholder="Số tiền" />
+            <input type="number" aria-label="Số tiền nạp hoặc rút" value={amountValue} onChange={e => { movementRequest.current = null; setAmountValue(e.target.value); }} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white mb-2" required placeholder="Số tiền" />
+            {showAmountModal.type === 'deposit' && (() => { const goal = savingsGoals.find(item => item.id === showAmountModal.goalId); const remaining = goal ? Math.max(0, goal.target - goal.current) : 0; return remaining > 0 ? <button type="button" onClick={() => { movementRequest.current = null; setAmountValue(String(remaining)); }} className="mb-4 text-sm font-semibold text-indigo-600 hover:underline dark:text-indigo-400">Nạp phần còn lại ({remaining.toLocaleString('vi-VN')} ₫)</button> : null; })()}
             <label className="flex items-center gap-2 mb-4 dark:text-white">
               <input type="checkbox" checked={createTransaction} onChange={e => { movementRequest.current = null; setCreateTransaction(e.target.checked); }} className="w-5 h-5" /> Ghi nhận chuyển tiền (không tính thu/chi)
             </label>

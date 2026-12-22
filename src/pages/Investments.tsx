@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData';
 import { Investment } from '../types';
@@ -12,6 +13,9 @@ export function Investments() {
   
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [priceError, setPriceError] = useState('');
+  const mobile = useIsMobile();
   const [form, setForm] = useState({
     name: '', type: 'stock' as 'stock' | 'crypto' | 'gold' | 'other',
     quantity: '', avgPrice: '', currentPrice: ''
@@ -38,6 +42,15 @@ export function Investments() {
   const openCreate = () => { setEditingId(null); setForm({ name: '', type: 'stock', quantity: '', avgPrice: '', currentPrice: '' }); setShowModal(true); };
   const openEdit = (inv: typeof investments[0]) => { setEditingId(inv.id); setForm({ name: inv.name, type: inv.type, quantity: inv.quantity.toString(), avgPrice: inv.avgPrice.toString(), currentPrice: inv.currentPrice.toString() }); setShowModal(true); };
 
+  const savePrice = async (investment: Investment) => {
+    const raw = priceDrafts[investment.id]; if (raw === undefined) return;
+    const price = Number(raw);
+    if (!raw.trim() || !Number.isFinite(price) || price < 0) { setPriceError('Giá hiện tại phải là số từ 0 trở lên.'); return; }
+    setPriceError('');
+    if (await updateRecord({ id: investment.id, data: { currentPrice: price } })) setPriceDrafts(previous => { const next = { ...previous }; delete next[investment.id]; return next; });
+  };
+  const priceEditor = (investment: Investment) => <div className="flex items-center justify-end gap-2"><input type="number" min="0" step="any" aria-label={`Giá hiện tại: ${investment.name}`} value={priceDrafts[investment.id] ?? investment.currentPrice} onChange={event => setPriceDrafts(previous => ({ ...previous, [investment.id]: event.target.value }))} className="w-28 rounded-lg border px-2 py-1.5 text-right text-sm focus:ring-2 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white" /><button type="button" aria-label={`Lưu giá: ${investment.name}`} disabled={isSaving || priceDrafts[investment.id] === undefined || priceDrafts[investment.id] === String(investment.currentPrice)} onClick={() => void savePrice(investment)} className="rounded-lg bg-indigo-600 px-2 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">Lưu</button></div>;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const data = { name: form.name, type: form.type, quantity: parseFloat(form.quantity), avgPrice: parseFloat(form.avgPrice), currentPrice: parseFloat(form.currentPrice) };
@@ -49,8 +62,8 @@ export function Investments() {
 
   return (
     <div className="p-6 space-y-6">
-      <DataFeedback error={error} mutationError={mutationError} onRetry={refetch} />
-      <div className="flex items-center justify-between">
+      <DataFeedback error={error} mutationError={mutationError || priceError} onRetry={refetch} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">💹 Quản lý Đầu tư</h1>
           <p className="text-gray-500 dark:text-gray-400 mt-1">Theo dõi danh mục đầu tư đa tài sản</p>
@@ -109,7 +122,7 @@ export function Investments() {
           <div className="bg-white dark:bg-gray-800 rounded-xl p-5 shadow-sm border dark:border-gray-700">
             <h3 className="font-semibold text-gray-900 dark:text-white mb-4">🏆 Top lợi nhuận</h3>
             <div className="space-y-3">
-              {[...investments].sort((a, b) => (((b.currentPrice - b.avgPrice) / b.avgPrice) * 100) - (((a.currentPrice - a.avgPrice) / a.avgPrice) * 100)).slice(0, 5).map(inv => {
+              {[...investments].sort((a, b) => (b.avgPrice > 0 ? ((b.currentPrice - b.avgPrice) / b.avgPrice) * 100 : 0) - (a.avgPrice > 0 ? ((a.currentPrice - a.avgPrice) / a.avgPrice) * 100 : 0)).slice(0, 5).map(inv => {
                 const pnlPct = inv.avgPrice > 0 ? ((inv.currentPrice - inv.avgPrice) / inv.avgPrice) * 100 : 0;
                 return (
                   <div key={inv.id} className="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
@@ -136,7 +149,7 @@ export function Investments() {
 
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border dark:border-gray-700 overflow-hidden">
         <div className="p-4 border-b dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50"><h3 className="font-semibold text-gray-900 dark:text-white">📋 Danh sách tài sản</h3></div>
-        <div className="overflow-x-auto">
+        {mobile ? <div className="space-y-3 p-3" role="list" aria-label="Tài sản trên điện thoại">{investments.map(investment => { const info = typeLabels[investment.type]; const pnl = investment.quantity * (investment.currentPrice - investment.avgPrice); return <article key={investment.id} role="listitem" className="rounded-xl border border-gray-200 p-3 dark:border-gray-700"><div className="flex items-center justify-between gap-2"><div className="flex min-w-0 items-center gap-2"><span className="text-xl">{info.emoji}</span><div className="min-w-0"><h4 className="truncate font-semibold text-gray-900 dark:text-white">{investment.name}</h4><p className="text-xs text-gray-500">{info.label} · {investment.quantity.toLocaleString('vi-VN')}</p></div></div><div className="flex gap-1"><button type="button" aria-label={`Sửa tài sản: ${investment.name}`} onClick={() => openEdit(investment)} className="rounded-lg p-2 text-indigo-500 hover:bg-indigo-50 dark:hover:bg-indigo-900/30"><Edit2 className="h-4 w-4" /></button><button type="button" aria-label={`Xóa tài sản: ${investment.name}`} onClick={() => deleteRecord(investment.id)} className="rounded-lg p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30"><Trash2 className="h-4 w-4" /></button></div></div><div className="mt-2 flex items-center justify-between gap-2 text-xs"><span className="text-gray-500">Giá vốn: {investment.avgPrice.toLocaleString('vi-VN')} ₫</span><span className={`font-semibold ${pnl >= 0 ? 'text-green-600' : 'text-red-600'}`}>{pnl >= 0 ? '+' : ''}{pnl.toLocaleString('vi-VN')} ₫</span></div><div className="mt-3 flex items-center justify-between gap-2"><span className="text-xs text-gray-500">Giá hiện tại</span>{priceEditor(investment)}</div></article>; })}</div> : <div className="overflow-x-auto">
           <table className="w-full">
             <thead className="bg-gray-50 dark:bg-gray-700">
               <tr>
@@ -164,7 +177,7 @@ export function Investments() {
                     <td className="px-4 py-4"><span className={`px-2 py-1 rounded-lg text-xs font-medium ${info.color}`}>{info.label}</span></td>
                     <td className="px-4 py-4 text-right font-medium text-gray-900 dark:text-white">{inv.quantity.toLocaleString('vi-VN')}</td>
                     <td className="px-4 py-4 text-right text-gray-600 dark:text-gray-400">{inv.avgPrice.toLocaleString('vi-VN')} ₫</td>
-                    <td className="px-4 py-4 text-right"><input type="number" value={inv.currentPrice} onChange={e => updateRecord({ id: inv.id, data: { currentPrice: parseFloat(e.target.value) || 0 }})} className="w-28 px-2 py-1.5 border dark:border-gray-600 rounded-lg text-right dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent" /></td>
+                    <td className="px-4 py-4 text-right">{priceEditor(inv)}</td>
                     <td className="px-4 py-4 text-right text-gray-600 dark:text-gray-400">{capital.toLocaleString('vi-VN')} ₫</td>
                     <td className="px-4 py-4 text-right font-semibold text-gray-900 dark:text-white">{value.toLocaleString('vi-VN')} ₫</td>
                     <td className="px-4 py-4 text-right"><div className={`font-semibold ${pnl >= 0 ? 'text-green-600' : 'text-red-600'}`}>{pnl >= 0 ? '+' : ''}{pnl.toLocaleString('vi-VN')} ₫</div><div className={`text-xs ${pnl >= 0 ? 'text-green-500' : 'text-red-500'}`}>{pnlPct >= 0 ? '↑' : '↓'} {Math.abs(pnlPct).toFixed(2)}%</div></td>
@@ -174,6 +187,7 @@ export function Investments() {
               })}
             </tbody>
           </table>
+        </div>}
           {investments.length === 0 && !error && (
             <div className="p-12 text-center">
               <div className="w-16 h-16 bg-gray-100 dark:bg-gray-700 rounded-full flex items-center justify-center mx-auto mb-4"><DollarSign className="w-8 h-8 text-gray-400" /></div>
@@ -181,7 +195,6 @@ export function Investments() {
               <button onClick={openCreate} className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg mt-4"><Plus className="w-4 h-4" /> Thêm tài sản đầu tiên</button>
             </div>
           )}
-        </div>
       </div>
 
       {showModal && (

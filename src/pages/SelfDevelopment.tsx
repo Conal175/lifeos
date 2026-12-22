@@ -38,7 +38,7 @@ export function SelfDevelopment() {
   
   const isLoading = loadA || loadH || loadG;
 
-  const [activeTab, setActiveTab] = useState<'goals' | 'routines'>('routines');
+  const [activeTab, setActiveTab] = useState<'habits' | 'activities' | 'goals'>('habits');
   const [showActivityModal, setShowActivityModal] = useState(false);
   const [showHabitModal, setShowHabitModal] = useState(false);
   
@@ -159,25 +159,26 @@ export function SelfDevelopment() {
 
       <AiActionPanel actions={['goal_plan', 'habit_plan', 'weekly_plan', 'progress_reflect']} title="AI cho phát triển bản thân" description="Chọn mục tiêu, thói quen hoặc hoạt động để AI xử lý. Mốc và thói quen chỉ được lưu sau khi bạn xác nhận." optionLabel="Chọn dữ liệu (không tự gửi)" options={[...goals.map(goal => ({ id: goal.id, label: `Mục tiêu: ${goal.title}`, value: goal.milestones?.length ? `Mốc hiện có: ${goal.milestones.map(item => `${item.title}${item.completed ? ' (đã xong)' : ''}`).join('; ')}` : goal.title, text: `${goal.title}${goal.deadline ? `; hạn ${goal.deadline}` : ''}`, actions: ['goal_plan', 'weekly_plan', 'progress_reflect'] as AiAction[] })), ...habits.map(habit => ({ id: habit.id, label: `Thói quen: ${habit.name}`, value: `${habit.name}; ${habit.completedDates?.length || 0} ngày hoàn thành; chuỗi ${getStreak(habit.completedDates || [])}.`, actions: ['habit_plan', 'weekly_plan', 'progress_reflect'] as AiAction[] })), ...activities.map(activity => ({ id: activity.id, label: `Hoạt động: ${activity.name}`, value: `${activity.name}; mục tiêu ${activity.targetPerDay} ${activity.unit}/ngày; ${activity.logs?.length || 0} lần ghi nhận.`, actions: ['habit_plan', 'weekly_plan', 'progress_reflect'] as AiAction[] }))]} onApply={applyAi} />
 
-      <div className="flex gap-1 bg-gray-100 dark:bg-gray-800 p-1 rounded-xl w-fit">
-        {[{ key: 'routines', label: '🔄 Thói quen & Hoạt động', c: habits.length + activities.length }, { key: 'goals', label: '🎯 Mục tiêu', c: goals.length }].map(t => (
-          <button key={t.key} onClick={() => setActiveTab(t.key as any)} className={`px-4 py-2 rounded-lg font-medium flex gap-2 ${activeTab === t.key ? 'bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400'}`}>
-            {t.label} <span className="bg-gray-200 dark:bg-gray-600 text-xs px-1.5 py-0.5 rounded-full">{t.c}</span>
+      <div className="flex max-w-full gap-1 overflow-x-auto rounded-xl bg-gray-100 p-1 dark:bg-gray-800" aria-label="Nhóm phát triển bản thân">
+        {[{ key: 'habits', label: '🔄 Thói quen', c: habits.length }, { key: 'activities', label: '🏃 Hoạt động', c: activities.length }, { key: 'goals', label: '🎯 Mục tiêu', c: goals.length }].map(t => (
+          <button key={t.key} type="button" aria-pressed={activeTab === t.key} onClick={() => setActiveTab(t.key as typeof activeTab)} className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium sm:px-4 ${activeTab === t.key ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-700 dark:text-white' : 'text-gray-500 dark:text-gray-400'}`}>
+            {t.label} <span className="rounded-full bg-gray-200 px-1.5 py-0.5 text-xs dark:bg-gray-600">{t.c}</span>
           </button>
         ))}
       </div>
 
-      {/* --- TAB THÓI QUEN VÀ HOẠT ĐỘNG ĐÃ GỘP --- */}
-      {activeTab === 'routines' && (
+      {/* --- THÓI QUEN VÀ HOẠT ĐỘNG --- */}
+      {activeTab !== 'goals' && (
         <div className="space-y-6">
           <div className="flex justify-end gap-2">
-            <button onClick={() => setShowHabitModal(true)} className="flex items-center gap-2 bg-white dark:bg-gray-800 border dark:border-gray-700 text-indigo-600 dark:text-indigo-400 px-4 py-2 rounded-xl font-medium shadow-sm hover:bg-gray-50 dark:hover:bg-gray-700"><Plus className="w-5 h-5" /> Tạo thói quen</button>
-            <button onClick={() => setShowActivityModal(true)} className="flex items-center gap-2 bg-indigo-600 text-white px-4 py-2 rounded-xl font-medium shadow-sm hover:bg-indigo-700"><Plus className="w-5 h-5" /> Ghi log hoạt động</button>
+            {activeTab === 'habits' && <button onClick={() => setShowHabitModal(true)} className="flex items-center gap-2 bg-white dark:bg-gray-800 border dark:border-gray-700 text-indigo-600 dark:text-indigo-400 px-4 py-2 rounded-xl font-medium shadow-sm hover:bg-gray-50 dark:hover:bg-gray-700"><Plus className="w-5 h-5" /> Tạo thói quen</button>}
+            {activeTab === 'activities' && <button onClick={() => setShowActivityModal(true)} className="flex items-center gap-2 bg-indigo-600 text-white px-4 py-2 rounded-xl font-medium shadow-sm hover:bg-indigo-700"><Plus className="w-5 h-5" /> Tạo hoạt động</button>}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {/* Render Thói quen (Habits) */}
-            {habits.map(habit => {
+            {activeTab === 'habits' && habits.length === 0 && <p className="col-span-full py-8 text-center text-sm text-gray-500">Chưa có thói quen. Hãy tạo thói quen đầu tiên.</p>}
+            {activeTab === 'habits' && habits.map(habit => {
               const todayDone = habit.completedDates.includes(todayStr);
               const streak = getStreak(habit.completedDates);
               return (
@@ -208,7 +209,8 @@ export function SelfDevelopment() {
             })}
 
             {/* Render Hoạt động (Activities) */}
-            {activities.map(act => {
+            {activeTab === 'activities' && activities.length === 0 && <p className="col-span-full py-8 text-center text-sm text-gray-500">Chưa có hoạt động. Hãy tạo hoạt động đầu tiên.</p>}
+            {activeTab === 'activities' && activities.map(act => {
               const todayLog = act.logs.find(l => l.date === todayStr);
               const logDates = act.logs.filter(l => l.value > 0).map(l => l.date);
               const streak = getStreak(logDates);
@@ -250,6 +252,7 @@ export function SelfDevelopment() {
         <div className="space-y-4">
           <div className="flex justify-end"><button onClick={() => { setGoalForm({ title: '', category: 'Cá nhân', deadline: calendarDate(getDaysFromNow(90)), milestones: '' }); setEditingGoalId(null); setShowGoalModal(true); }} className="flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white px-5 py-2.5 rounded-xl font-medium"><Plus className="w-5 h-5" /> Tạo mục tiêu</button></div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {goals.length === 0 && <p className="col-span-full py-8 text-center text-sm text-gray-500">Chưa có mục tiêu. Hãy tạo mục tiêu đầu tiên.</p>}
             {goals.map(goal => {
               const progress = goal.milestones.length > 0 ? Math.round((goal.milestones.filter(m => m.completed).length / goal.milestones.length) * 100) : 0;
               const isCompleted = progress >= 100;

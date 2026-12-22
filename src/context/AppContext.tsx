@@ -86,7 +86,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           sessionUserRef.current = null; fetchedUserId.current = null; profileRequest.current = null;
           setUser(null); setProfileError(null); setPreferenceError(null); setIsLoading(false);
         }
-      } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') && session?.user) {
+      } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION' || event === 'PASSWORD_RECOVERY') && session?.user) {
         loadProfile(session.user);
       }
     });

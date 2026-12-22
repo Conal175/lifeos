@@ -19,6 +19,15 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('AI settings', () => {
+  it('offers simple presets and keeps advanced model options collapsed initially', () => {
+    page();
+    expect(screen.getByText('Model nâng cao & ID tùy chỉnh').closest('details')?.open).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Nhanh & ngắn' }));
+    expect((screen.getByRole('radio', { name: 'Thẳng vào vấn đề' }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('radio', { name: 'Ngắn' }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText('Model nâng cao & ID tùy chỉnh').closest('details')?.open).toBe(true);
+  });
+
   it('shows defaults and saves model and customization to the current account', async () => {
     page();
     expect((screen.getByRole('radio', { name: 'Mặc định hệ thống' }) as HTMLInputElement).checked).toBe(true);

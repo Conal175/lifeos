@@ -1,8 +1,10 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { useInRouterContext, useSearchParams } from 'react-router-dom';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData';
 import { Event, Task } from '../types';
-import { Plus, Trash2, X, CheckCircle2, Circle, ChevronDown, ChevronRight, Calendar, LayoutGrid, Table2, Clock, AlertTriangle, ListChecks, Eye, Layers, Edit2 } from 'lucide-react';
+import { Plus, Trash2, X, CheckCircle2, Circle, ChevronDown, ChevronRight, Calendar, LayoutGrid, Table2, Clock, AlertTriangle, ListChecks, Eye, Layers, Edit2, Search } from 'lucide-react';
 import { format } from 'date-fns';
 import { getLocalDateString, isDateOverdue, parseLocalDate } from '../utils/date';
 import { DataFeedback } from '../components/DataFeedback';
@@ -13,6 +15,14 @@ import { applyAiCalendarSlots } from '../utils/ai-apply';
 const priorityConfig = { low: { label: 'Thấp', color: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300', dot: 'bg-blue-500', border: 'border-l-blue-500' }, medium: { label: 'Trung bình', color: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300', dot: 'bg-yellow-500', border: 'border-l-yellow-500' }, high: { label: 'Cao', color: 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300', dot: 'bg-orange-500', border: 'border-l-orange-500' }, urgent: { label: 'Khẩn cấp', color: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300', dot: 'bg-red-500', border: 'border-l-red-500' } };
 const statusConfig = { todo: { label: 'Chờ làm', color: 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300', icon: '📋' }, in_progress: { label: 'Đang làm', color: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300', icon: '🔄' }, review: { label: 'Đang review', color: 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300', icon: '👁️' }, done: { label: 'Hoàn thành', color: 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300', icon: '✅' } };
 
+type TaskFilter = 'all' | 'today' | 'overdue';
+function TaskRouteSync({ onFilter, onNew }: { onFilter: (value: TaskFilter) => void; onNew: () => void }) {
+  const [params] = useSearchParams();
+  const filter = params.get('filter'); const newTask = params.get('new');
+  useEffect(() => { onFilter(filter === 'today' || filter === 'overdue' ? filter : 'all'); }, [filter, onFilter]);
+  useEffect(() => { if (newTask === '1') onNew(); }, [newTask, onNew]);
+  return null;
+}
 
 export function Tasks() {
   const { user } = useApp();
@@ -25,6 +35,13 @@ export function Tasks() {
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterCategory, setFilterCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [taskFilter, setTaskFilter] = useState<TaskFilter>('all');
+  const [quickTitle, setQuickTitle] = useState('');
+  const quickInput = useRef<HTMLInputElement>(null);
+  const quickBusy = useRef(false);
+  const mobile = useIsMobile();
+  const inRouter = useInRouterContext();
+  const focusQuick = React.useCallback(() => quickInput.current?.focus(), []);
   const [showHeatmap, setShowHeatmap] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [newSubtask, setNewSubtask] = useState('');
@@ -51,6 +68,8 @@ export function Tasks() {
       if (filterPriority !== 'all' && t.priority !== filterPriority) return false;
       if (filterStatus !== 'all' && t.status !== filterStatus) return false;
       if (filterCategory !== 'all' && (t.category || 'Khác') !== filterCategory) return false;
+      if (taskFilter === 'today' && (!t.dueDate || t.dueDate.split('T')[0] !== getLocalDateString() || t.completed || t.status === 'done')) return false;
+      if (taskFilter === 'overdue' && (t.completed || t.status === 'done' || !isDateOverdue(t.dueDate))) return false;
       if (searchQuery && !t.title.toLowerCase().includes(searchQuery.toLowerCase()) && !t.description?.toLowerCase().includes(searchQuery.toLowerCase())) return false;
       return true;
     }).sort((a, b) => {
@@ -65,7 +84,18 @@ export function Tasks() {
       }
       return sortOrder === 'asc' ? cmp : -cmp;
     });
-  }, [tasks, filterPriority, filterStatus, filterCategory, searchQuery, sortBy, sortOrder]);
+  }, [tasks, filterPriority, filterStatus, filterCategory, searchQuery, sortBy, sortOrder, taskFilter]);
+
+  const addQuickTask = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const title = quickTitle.trim();
+    if (!title || quickBusy.current) return;
+    quickBusy.current = true;
+    try {
+      const saved = await addRecord({ title, description: '', priority: 'medium', dueDate: getLocalDateString(), category: 'Công việc', status: 'todo', completed: false, createdAt: new Date().toISOString(), subtasks: [] });
+      if (saved) setQuickTitle('');
+    } finally { quickBusy.current = false; }
+  };
 
   const completeTask = (id: string) => {
     const task = tasks.find(t => t.id === id);
@@ -183,6 +213,7 @@ export function Tasks() {
 
   return (
     <div className="p-4 md:p-6 space-y-4 md:space-y-6">
+      {inRouter && <TaskRouteSync onFilter={setTaskFilter} onNew={focusQuick} />}
       <DataFeedback error={error} mutationError={mutationError} onRetry={refetch} />
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -199,10 +230,12 @@ export function Tasks() {
         </div>
       </div>
 
+      <form onSubmit={addQuickTask} className="flex gap-2 rounded-xl border border-indigo-200 bg-white p-2 dark:border-indigo-800 dark:bg-gray-800"><div className="relative min-w-0 flex-1"><Plus className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-indigo-500" /><input ref={quickInput} aria-label="Thêm công việc nhanh" placeholder="Thêm công việc nhanh… (Enter để lưu)" value={quickTitle} onChange={event => setQuickTitle(event.target.value)} className="w-full rounded-lg border-0 bg-transparent py-2 pl-10 pr-2 text-sm text-gray-900 outline-none focus:ring-2 focus:ring-indigo-400 dark:text-white" /></div><button type="submit" disabled={isSaving || !quickTitle.trim()} className="shrink-0 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">Thêm</button></form>
+
+      <div className="flex flex-wrap items-center gap-2"><div className="flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-gray-800" aria-label="Lọc công việc theo thời gian">{([{ id: 'today', label: 'Hôm nay' }, { id: 'overdue', label: 'Quá hạn' }, { id: 'all', label: 'Tất cả' }] as const).map(item => <button key={item.id} type="button" aria-pressed={taskFilter === item.id} onClick={() => setTaskFilter(item.id)} className={`rounded-lg px-3 py-2 text-sm font-medium ${taskFilter === item.id ? 'bg-white text-indigo-600 shadow-sm dark:bg-gray-700 dark:text-indigo-300' : 'text-gray-600 hover:text-indigo-600 dark:text-gray-300'}`}>{item.label}</button>)}</div><div className="relative min-w-[150px] flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" /><input aria-label="Tìm công việc" placeholder="Tìm công việc..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className="w-full rounded-lg border border-gray-200 bg-white py-2 pl-9 pr-3 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-white" /></div><button type="button" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)} className="rounded-lg px-2 py-2 text-sm font-medium text-indigo-600 dark:text-indigo-400">{showFilters ? 'Ẩn bộ lọc' : 'Bộ lọc nâng cao'}</button></div>
+      {showFilters && <div className="flex flex-wrap gap-2 text-sm"><select aria-label="Ưu tiên" value={filterPriority} onChange={e => setFilterPriority(e.target.value)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="all">Tất cả ưu tiên</option>{Object.entries(priorityConfig).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}</select><select aria-label="Trạng thái" value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="all">Tất cả trạng thái</option>{Object.entries(statusConfig).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}</select><select aria-label="Danh mục" value={filterCategory} onChange={e => setFilterCategory(e.target.value)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="all">Tất cả danh mục</option>{categories.map(category => <option key={category} value={category}>{category}</option>)}</select><select aria-label="Sắp xếp" value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="priority">Ưu tiên</option><option value="dueDate">Hạn</option><option value="status">Trạng thái</option><option value="title">Tên</option></select><button onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')} className="border rounded px-3">{sortOrder === 'asc' ? 'Tăng dần' : 'Giảm dần'}</button></div>}
       <AiActionPanel actions={['task_breakdown', 'calendar_suggest']} title="AI cho công việc & lịch" description="Chọn công việc để chia bước nhỏ hoặc chọn khung giờ để lưu vào Lịch. Trùng lịch được kiểm tra trong ứng dụng." optionLabel="Chọn công việc (không tự gửi)" options={tasks.map(task => ({ id: task.id, label: task.title, value: task.subtasks?.length ? `Bước hiện có: ${task.subtasks.map(item => item.title).join('; ')}` : task.description || task.title, text: `${task.title}${task.description ? `\n${task.description}` : ''}`, actions: ['task_breakdown', 'calendar_suggest'] }))} textLabel="Công việc hoặc yêu cầu bạn muốn gửi" calendar={{ events, tasks, title: 'Thời gian tập trung' }} onApply={applyAi} />
 
-      <button onClick={() => setShowFilters(!showFilters)} className="text-sm text-indigo-600 w-fit">{showFilters ? 'Ẩn bộ lọc' : 'Hiện bộ lọc'}</button>
-      {showFilters && <div className="flex flex-wrap gap-2 text-sm"><input aria-label="Tìm công việc" placeholder="Tìm công việc..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className="border rounded p-2 dark:bg-gray-700 dark:text-white" /><select aria-label="Ưu tiên" value={filterPriority} onChange={e => setFilterPriority(e.target.value)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="all">Tất cả ưu tiên</option>{Object.entries(priorityConfig).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}</select><select aria-label="Trạng thái" value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="all">Tất cả trạng thái</option>{Object.entries(statusConfig).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}</select><select aria-label="Danh mục" value={filterCategory} onChange={e => setFilterCategory(e.target.value)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="all">Tất cả danh mục</option>{categories.map(category => <option key={category} value={category}>{category}</option>)}</select><select aria-label="Sắp xếp" value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="priority">Ưu tiên</option><option value="dueDate">Hạn</option><option value="status">Trạng thái</option><option value="title">Tên</option></select><button onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')} className="border rounded px-3">{sortOrder === 'asc' ? 'Tăng dần' : 'Giảm dần'}</button></div>}
       {/* Stats Cards */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         {[
@@ -220,8 +253,10 @@ export function Tasks() {
         ))}
       </div>
 
+      {viewMode === 'table' && mobile && <div className="space-y-3" role="list" aria-label="Công việc trên điện thoại">{filtered.length === 0 ? <p className="rounded-xl border border-gray-200 bg-white p-6 text-center text-sm text-gray-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400">{error ? 'Không thể hiển thị công việc. Vui lòng thử lại.' : 'Không có công việc phù hợp.'}</p> : filtered.map(task => { const done = task.completed || task.status === 'done'; const priority = priorityConfig[task.priority]; const subs = task.subtasks || []; return <article key={task.id} role="listitem" className={`rounded-xl border border-gray-200 bg-white p-3 shadow-sm dark:border-gray-700 dark:bg-gray-800 ${done ? 'opacity-70' : ''}`}><div className="flex items-start gap-3"><button type="button" aria-label={`${done ? 'Mở lại' : 'Hoàn thành'}: ${task.title}`} onClick={() => completeTask(task.id)} className="mt-0.5 rounded p-1">{done ? <CheckCircle2 className="h-6 w-6 text-emerald-500" /> : <Circle className="h-6 w-6 text-gray-400 hover:text-indigo-500" />}</button><button type="button" onClick={() => setDetailTask(task.id)} className="min-w-0 flex-1 text-left"><span className={`block break-words text-sm font-semibold text-gray-900 dark:text-white ${done ? 'line-through' : ''}`}>{task.title}</span><span className="mt-1 block text-xs text-gray-500 dark:text-gray-400">{task.dueDate ? format(parseLocalDate(task.dueDate), 'dd/MM/yyyy') : 'Không có hạn'}{subs.length > 0 ? ` · ${subs.filter(item => item.completed).length}/${subs.length} bước` : ''}</span></button><button type="button" onClick={() => openEditModal(task)} aria-label={`Sửa: ${task.title}`} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700"><Edit2 className="h-4 w-4" /></button></div><div className="mt-2 flex flex-wrap items-center gap-2 pl-10"><span className={`rounded-lg px-2 py-1 text-xs font-medium ${priority.color}`}>{priority.label}</span><select aria-label={`Trạng thái: ${task.title}`} value={task.status || 'todo'} onChange={event => changeTaskStatus(task.id, event.target.value as Task['status'])} className="rounded-lg border border-gray-200 bg-transparent px-2 py-1 text-xs text-gray-700 dark:border-gray-600 dark:text-gray-200">{Object.entries(statusConfig).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}</select><button type="button" onClick={() => deleteRecord(task.id)} aria-label={`Xóa: ${task.title}`} className="ml-auto rounded-lg p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30"><Trash2 className="h-4 w-4" /></button></div></article>; })}</div>}
+
       {/* View Table */}
-      {viewMode === 'table' && (
+      {viewMode === 'table' && !mobile && (
         <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border dark:border-gray-700 overflow-hidden overflow-x-auto">
           <table className="w-full min-w-[900px]">
             <thead className="bg-gray-50 dark:bg-gray-900/50 border-b dark:border-gray-700">
@@ -236,6 +271,7 @@ export function Tasks() {
               </tr>
             </thead>
             <tbody className="divide-y dark:divide-gray-700">
+              {filtered.length === 0 && <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-gray-500 dark:text-gray-400">{error ? 'Không thể hiển thị công việc. Vui lòng thử lại.' : 'Không có công việc phù hợp.'}</td></tr>}
               {filtered.map(task => {
                 const isExpanded = expandedTasks.has(task.id);
                 const subs = task.subtasks || [];

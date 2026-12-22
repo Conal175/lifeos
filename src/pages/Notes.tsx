@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData';
 import { Note, Task } from '../types';
-import { Plus, Search, Pin, Trash2, X, Edit2 } from 'lucide-react';
+import { Plus, Search, Pin, Trash2, X, Edit2, Sparkles } from 'lucide-react';
 import { formatLocalDateTime } from '../utils/date';
 import { DataFeedback } from '../components/DataFeedback';
 import { AiActionPanel, aiScope, type AiApplySelection } from '../components/AiActionPanel';
@@ -18,6 +18,10 @@ export function Notes() {
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [quickNote, setQuickNote] = useState('');
+  const [aiNote, setAiNote] = useState<Note | null>(null);
+  const [aiToken, setAiToken] = useState(0);
+  const quickBusy = useRef(false);
   const [form, setForm] = useState({ title: '', content: '', color: noteColors[0], pinned: false });
 
   const filtered = notes
@@ -39,6 +43,15 @@ export function Notes() {
     setEditId(note.id);
     setShowModal(true);
   };
+
+  const addQuickNote = async (event: React.FormEvent) => {
+    event.preventDefault(); const content = quickNote.trim(); if (!content || quickBusy.current) return;
+    quickBusy.current = true;
+    try { const now = new Date().toISOString(); const saved = await addRecord({ title: content.split('\n')[0].slice(0, 80), content, color: noteColors[0], pinned: false, createdAt: now, updatedAt: now }); if (saved) setQuickNote(''); }
+    finally { quickBusy.current = false; }
+  };
+
+  const askAboutNote = (note: Note) => { setAiNote(note); setAiToken(value => value + 1); };
 
   const togglePinNote = (id: string) => {
     const note = notes.find(n => n.id === id);
@@ -78,11 +91,13 @@ export function Notes() {
         </button>
       </div>
 
-      <AiActionPanel actions={['note_summary', 'note_tasks']} title="AI cho ghi chú" description="Chọn một ghi chú, xem hoặc bôi đen đoạn muốn gửi; công việc chỉ được lưu sau khi bạn xác nhận." optionLabel="Chọn ghi chú (không tự gửi)" options={notes.map(note => ({ id: note.id, label: note.title, value: note.content, text: note.content }))} textLabel="Đoạn ghi chú muốn gửi" sourceKey="manual-note" onApply={saveAiTasks} />
+      <form onSubmit={addQuickNote} className="flex gap-2 rounded-xl border border-indigo-200 bg-white p-2 dark:border-indigo-800 dark:bg-gray-800"><input aria-label="Ghi nhanh" placeholder="Ghi nhanh… (Enter để lưu)" value={quickNote} onChange={event => setQuickNote(event.target.value)} className="min-w-0 flex-1 rounded-lg border-0 bg-transparent px-3 py-2 text-sm text-gray-900 outline-none focus:ring-2 focus:ring-indigo-400 dark:text-white" /><button type="submit" disabled={isSaving || !quickNote.trim()} className="shrink-0 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">Ghi nhanh</button></form>
+
+      <AiActionPanel actions={['note_summary', 'note_tasks']} title="AI cho ghi chú" description="Chọn một ghi chú, xem hoặc bôi đen đoạn muốn gửi; công việc chỉ được lưu sau khi bạn xác nhận." optionLabel="Chọn ghi chú (không tự gửi)" options={notes.map(note => ({ id: note.id, label: note.title, value: note.content, text: note.content }))} textLabel="Đoạn ghi chú muốn gửi" initialText={aiNote?.content} openToken={aiToken} sourceKey={aiNote?.id || 'manual-note'} onApply={saveAiTasks} />
 
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-        <input type="text" placeholder="Tìm kiếm ghi chú..." value={search} onChange={e => setSearch(e.target.value)}
+        <input type="text" aria-label="Tìm kiếm ghi chú" placeholder="Tìm kiếm ghi chú..." value={search} onChange={e => setSearch(e.target.value)}
           className="w-full pl-10 pr-4 py-2 border dark:border-gray-600 rounded-lg dark:bg-gray-800 dark:text-white" />
       </div>
 
@@ -92,24 +107,20 @@ export function Notes() {
         ) : filtered.map(note => (
           <div key={note.id} className="rounded-xl p-4 shadow-sm border dark:border-gray-700 relative group animate-fadeIn"
             style={{ backgroundColor: note.color + '40' }}>
-            <div className="flex items-start justify-between mb-2">
-              <h3 className="font-semibold text-gray-900 dark:text-white flex-1 truncate">{note.title}</h3>
-              <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                <button onClick={() => togglePinNote(note.id)} className={`p-1 rounded ${note.pinned ? 'text-indigo-600' : 'text-gray-400 hover:text-gray-600'}`}><Pin className="w-4 h-4" /></button>
-                <button onClick={() => handleEdit(note)} className="p-1 rounded text-gray-400 hover:text-gray-600"><Edit2 className="w-4 h-4" /></button>
-                <button onClick={() => deleteRecord(note.id)} className="p-1 rounded text-gray-400 hover:text-red-500"><Trash2 className="w-4 h-4" /></button>
-              </div>
+            <button type="button" onClick={() => handleEdit(note)} aria-label={`Mở ghi chú: ${note.title}`} className="block w-full rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"><h3 className="mb-2 truncate pr-28 font-semibold text-gray-900 dark:text-white">{note.title}</h3>{note.pinned && <span className="mb-2 block text-xs">📌 Đã ghim</span>}<p className="line-clamp-6 whitespace-pre-wrap text-sm text-gray-700 dark:text-gray-300">{note.content}</p><p className="mt-3 text-xs text-gray-500 dark:text-gray-400">{formatLocalDateTime(note.updatedAt)}</p></button>
+            <div className="absolute right-3 top-3 flex gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
+              <button type="button" aria-label={`Hỏi AI về ghi chú: ${note.title}`} onClick={() => askAboutNote(note)} className="rounded p-1 text-indigo-500 hover:bg-indigo-100 dark:hover:bg-indigo-900/30"><Sparkles className="h-4 w-4" /></button>
+              <button type="button" aria-label={`${note.pinned ? 'Bỏ ghim' : 'Ghim'}: ${note.title}`} onClick={() => togglePinNote(note.id)} className={`p-1 rounded ${note.pinned ? 'text-indigo-600' : 'text-gray-400 hover:text-gray-600'}`}><Pin className="w-4 h-4" /></button>
+              <button type="button" aria-label={`Sửa ghi chú: ${note.title}`} onClick={() => handleEdit(note)} className="p-1 rounded text-gray-400 hover:text-gray-600"><Edit2 className="w-4 h-4" /></button>
+              <button type="button" aria-label={`Xóa ghi chú: ${note.title}`} onClick={() => deleteRecord(note.id)} className="p-1 rounded text-gray-400 hover:text-red-500"><Trash2 className="w-4 h-4" /></button>
             </div>
-            {note.pinned && <span className="text-xs mb-2 block">📌 Đã ghim</span>}
-            <p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap line-clamp-6">{note.content}</p>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-3">{formatLocalDateTime(note.updatedAt)}</p>
           </div>
         ))}
       </div>
 
       {showModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white dark:bg-gray-800 rounded-xl w-full max-w-lg animate-fadeIn">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white animate-fadeIn dark:bg-gray-800">
             <div className="p-4 border-b dark:border-gray-700 flex justify-between items-center">
               <h2 className="text-lg font-semibold text-gray-900 dark:text-white">{editId ? 'Chỉnh sửa' : 'Ghi chú mới'}</h2>
               <button onClick={() => setShowModal(false)}><X className="w-5 h-5 text-gray-500" /></button>

@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useTableData } from '../hooks/useData';
 import { Transaction, Task, Budget, SavingsGoal } from '../types';
-import { subMonths, subWeeks } from 'date-fns';
+import { endOfDay, format, subMonths, subWeeks } from 'date-fns';
 import { DataFeedback } from '../components/DataFeedback';
 import { AiActionPanel } from '../components/AiActionPanel';
 import { getBudgetSpent, summarizeTransactions } from '../utils/finance';
@@ -19,10 +19,9 @@ export function Reports() {
 
   const budgetsWithCalculatedSpent = useMemo(() => budgets.map(budget => ({ ...budget, spent: getBudgetSpent(budget, transactions).spent })), [budgets, transactions]);
 
-  const filteredTransactions = useMemo(() => {
-    const cutoff = period === 'week' ? subWeeks(now, 1) : period === 'month' ? subMonths(now, 1) : subMonths(now, 12);
-    return transactions.filter(t => parseLocalDate(t.date) >= cutoff);
-  }, [transactions, period, now]);
+  const rangeStart = useMemo(() => period === 'week' ? subWeeks(now, 1) : period === 'month' ? subMonths(now, 1) : subMonths(now, 12), [now, period]);
+  const rangeLabel = `${format(rangeStart, 'dd/MM/yyyy')} – ${format(now, 'dd/MM/yyyy')}`;
+  const filteredTransactions = useMemo(() => transactions.filter(t => { const date = parseLocalDate(t.date); return date >= rangeStart && date <= endOfDay(now); }), [transactions, rangeStart, now]);
 
   const { income: totalIncome, expense: totalExpense, net, savingsRate } = summarizeTransactions(filteredTransactions);
   const financeUnavailable = Boolean(transactionError && transactions.length === 0);
@@ -33,11 +32,11 @@ export function Reports() {
     <div className="p-6 space-y-6">
       <DataFeedback error={transactionError || taskError || budgetError || goalsError} onRetry={() => { if (transactionError) retryTransactions(); if (taskError) retryTasks(); if (budgetError) retryBudgets(); if (goalsError) retryGoals(); }} />
       <div className="flex items-center justify-between flex-wrap gap-4">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">📊 Báo cáo & Thống kê</h1>
+        <div><h1 className="text-2xl font-bold text-gray-900 dark:text-white">📊 Báo cáo & Thống kê</h1><p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Khoảng ngày: {rangeLabel} (kỳ gần nhất)</p></div>
         <div className="flex gap-2">
           <div className="flex border dark:border-gray-600 rounded-lg overflow-hidden">
             {(['week', 'month', 'year'] as const).map(p => (
-              <button key={p} onClick={() => setPeriod(p)} className={`px-4 py-2 text-sm transition-colors ${period === p ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-gray-800 hover:bg-gray-50'}`}>
+              <button key={p} type="button" aria-pressed={period === p} onClick={() => setPeriod(p)} className={`px-4 py-2 text-sm transition-colors ${period === p ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-gray-800 hover:bg-gray-50'}`}>
                 {p === 'week' ? 'Tuần' : p === 'month' ? 'Tháng' : 'Năm'}
               </button>
             ))}
@@ -45,7 +44,7 @@ export function Reports() {
         </div>
       </div>
 
-      <AiActionPanel actions={['finance_explain']} title="AI giải thích báo cáo" description="Chọn các phần báo cáo bạn muốn gửi; AI chỉ giải thích số liệu đã tính, không tự sửa dữ liệu." optionLabel="Chọn phần báo cáo" options={[{ id: 'totals', label: `Thu/chi kỳ ${period === 'week' ? 'tuần' : period === 'month' ? 'tháng' : 'năm'}`, value: `Tổng thu ${totalIncome} ₫; tổng chi ${totalExpense} ₫; chênh lệch ${net} ₫; tỷ lệ tiết kiệm ${savingsRate.toFixed(1)}%; không có số dư đầu kỳ/tài khoản.` }, ...budgetsWithCalculatedSpent.slice(0, 10).map(budget => ({ id: budget.id, label: `Ngân sách: ${budget.name}`, value: `Đã chi ${budget.spent} ₫ / ${budget.limit} ₫ trong chu kỳ hiện tại.` })), ...savingsGoals.slice(0, 9).map(goal => ({ id: goal.id, label: `Quỹ: ${goal.name}`, value: `Hiện có ${goal.current} ₫ / mục tiêu ${goal.target} ₫.` }))]} />
+      <AiActionPanel actions={['finance_explain']} title="AI giải thích báo cáo" description="Chọn các phần báo cáo bạn muốn gửi; AI chỉ giải thích số liệu đã tính, không tự sửa dữ liệu." optionLabel="Chọn phần báo cáo" options={[{ id: 'totals', label: `Thu/chi kỳ ${period === 'week' ? 'tuần' : period === 'month' ? 'tháng' : 'năm'}`, value: `Khoảng ${rangeLabel}; tổng thu ${totalIncome} ₫; tổng chi ${totalExpense} ₫; chênh lệch ${net} ₫; tỷ lệ tiết kiệm ${savingsRate.toFixed(1)}%; không có số dư đầu kỳ/tài khoản.` }, ...budgetsWithCalculatedSpent.slice(0, 10).map(budget => ({ id: budget.id, label: `Ngân sách: ${budget.name}`, value: `Đã chi ${budget.spent} ₫ / ${budget.limit} ₫ trong chu kỳ hiện tại.` })), ...savingsGoals.slice(0, 9).map(goal => ({ id: goal.id, label: `Quỹ: ${goal.name}`, value: `Hiện có ${goal.current} ₫ / mục tiêu ${goal.target} ₫.` }))]} />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
         <div className="bg-white dark:bg-gray-800 p-4 rounded-xl border dark:border-gray-700"><p className="text-gray-500">Thu – chi trong kỳ</p><p className="text-xl font-bold dark:text-white">{financeUnavailable ? '—' : `${net.toLocaleString('vi-VN')} ₫`}</p><p className="text-xs text-gray-500">Không có số dư đầu kỳ/tài khoản.</p></div>

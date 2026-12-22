@@ -110,17 +110,16 @@ export function Settings() {
       <h1 className="text-2xl font-bold text-gray-900 dark:text-white">⚙️ Cài đặt & Quản lý</h1>
 
       {/* Tabs */}
-      <div className="flex gap-1 bg-gray-100 dark:bg-gray-800 rounded-xl p-1 overflow-x-auto">
+      <div className="flex gap-1 bg-gray-100 dark:bg-gray-800 rounded-xl p-1 overflow-x-auto" aria-label="Nhóm cài đặt">
         {tabs.map(tab => {
           const Icon = tab.icon;
           return (
-            <button key={tab.key} onClick={() => setActiveTab(tab.key)}
+            <button key={tab.key} type="button" aria-pressed={activeTab === tab.key} onClick={() => setActiveTab(tab.key)}
               className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${activeTab === tab.key ? 'bg-white dark:bg-gray-700 shadow text-indigo-600 dark:text-indigo-400' : 'text-gray-600 dark:text-gray-400 hover:text-gray-900'}`}>
               <Icon className="w-4 h-4" /> {tab.label}
             </button>
           );
         })}
-        <Link to="/assistant/settings" className="flex items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium text-gray-600 transition-colors hover:bg-white hover:text-indigo-600 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-indigo-300"><Bot className="w-4 h-4" /> Trợ lý AI</Link>
       </div>
 
       {/* Profile */}
@@ -176,6 +175,7 @@ export function Settings() {
       {activeTab === 'general' && (
         <div className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-sm border dark:border-gray-700 space-y-6 animate-fadeIn">
           <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Cài đặt chung</h2>
+          <p className="text-sm text-gray-500 dark:text-gray-400">Giao diện, ngôn ngữ và tiền tệ của ứng dụng.</p>
           <div className="flex items-center justify-between max-w-md">
             <div className="flex items-center gap-3">
               {theme === 'light' ? <Sun className="w-5 h-5 text-yellow-500" /> : <Moon className="w-5 h-5 text-blue-400" />}
@@ -223,6 +223,7 @@ export function Settings() {
               {months.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
             </select>
           </div>
+          <div className="max-w-md rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 dark:border-indigo-800 dark:bg-indigo-950/25"><Link to="/assistant/settings" className="inline-flex items-center gap-2 text-sm font-semibold text-indigo-600 hover:underline dark:text-indigo-400"><Bot className="h-4 w-4" /> Cài đặt trợ lý AI</Link><p className="mt-1 text-xs text-gray-600 dark:text-gray-400">Model và phong cách AI được quản lý riêng trong trang trợ lý.</p></div>
         </div>
       )}
 

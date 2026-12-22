@@ -89,6 +89,10 @@ export function AiSettings() {
   };
 
   const reset = () => { setDraft({ ...DEFAULT_AI_PREFERENCES }); setCustomModel(''); setCustomMode(false); setDiagnostic(null); setError(''); setSuccess(''); };
+  const preset = (value: 'default' | 'quick' | 'deep') => {
+    const options = value === 'default' ? { model: 'default', tone: 'friendly', responseLength: 'balanced', thinking: 'auto' } : value === 'quick' ? { model: 'gemini-3.5-flash-lite', tone: 'direct', responseLength: 'short', thinking: 'minimal' } : { model: 'gemini-3.8-flash', tone: 'professional', responseLength: 'detailed', thinking: 'medium' };
+    setDraft(current => ({ ...current, ...options } as AiPreferences)); setCustomMode(false); setDiagnostic(null); setError(''); setSuccess('');
+  };
 
   const checkModel = async () => {
     const model = normalizeAiModel(draft.model);
@@ -122,6 +126,7 @@ export function AiSettings() {
               <button type="button" onClick={checkModel} disabled={checking || !modelValid} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-indigo-300 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:text-indigo-300">{checking ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Gauge className="h-4 w-4" />}{checking ? 'Đang kiểm tra…' : 'Kiểm tra model'}</button>
             </div>
 
+            <div className="mt-4 flex flex-wrap gap-2" aria-label="Cấu hình nhanh"><button type="button" onClick={() => preset('default')} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:border-indigo-400 dark:border-slate-700 dark:text-slate-200">Mặc định</button><button type="button" onClick={() => preset('quick')} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:border-indigo-400 dark:border-slate-700 dark:text-slate-200">Nhanh & ngắn</button><button type="button" onClick={() => preset('deep')} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:border-indigo-400 dark:border-slate-700 dark:text-slate-200">Chi tiết & chuyên nghiệp</button></div>
             <fieldset className="mt-5 grid gap-3 sm:grid-cols-2">
               <legend className="sr-only">Model Gemini</legend>
               <label className={`relative flex cursor-pointer gap-3 rounded-xl border p-4 transition ${draft.model === 'default' ? 'border-indigo-500 bg-indigo-50 ring-1 ring-indigo-500 dark:border-indigo-400 dark:bg-indigo-950/30' : 'border-slate-200 hover:border-indigo-300 dark:border-slate-700 dark:hover:border-indigo-500'}`}>
@@ -130,6 +135,7 @@ export function AiSettings() {
                 <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-slate-900 dark:text-white">Mặc định hệ thống</p><p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Hiện dùng: {aiModelName(status?.model || DEFAULT_GEMINI_MODEL)}</p></div>
                 {draft.model === 'default' && <CheckCircle2 className="h-5 w-5 shrink-0 text-indigo-600 dark:text-indigo-300" aria-hidden="true" />}
               </label>
+              <details open={draft.model !== 'default' ? true : undefined} className="rounded-xl border border-slate-200 p-3 sm:col-span-2 dark:border-slate-700"><summary className="cursor-pointer text-sm font-semibold text-indigo-600 dark:text-indigo-400">Model nâng cao & ID tùy chỉnh</summary><div className="mt-3 grid gap-3 sm:grid-cols-2">
               {AI_MODELS.map(option => {
                 const Icon = modelIcon(option.id); const selected = !customMode && draft.model === option.id;
                 return <label key={option.id} className={`relative flex cursor-pointer gap-3 rounded-xl border p-4 transition ${selected ? 'border-indigo-500 bg-indigo-50 ring-1 ring-indigo-500 dark:border-indigo-400 dark:bg-indigo-950/30' : 'border-slate-200 hover:border-indigo-300 dark:border-slate-700 dark:hover:border-indigo-500'}`}>
@@ -145,6 +151,7 @@ export function AiSettings() {
                 <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-slate-900 dark:text-white">Model khác</p><p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Nhập ID Gemini sinh văn bản nếu model chưa có trong danh sách.</p></div>
                 {customSelected && <CheckCircle2 className="h-5 w-5 shrink-0 text-indigo-600 dark:text-indigo-300" aria-hidden="true" />}
               </label>
+              </div></details>
             </fieldset>
 
             {customSelected && <div className="mt-4"><label htmlFor="custom-ai-model" className="text-sm font-medium text-slate-800 dark:text-slate-200">ID model Gemini</label><input id="custom-ai-model" value={customModel} onChange={event => changeCustomModel(event.target.value)} placeholder="gemini-..." autoComplete="off" spellCheck={false} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-400 dark:border-slate-600 dark:bg-slate-900 dark:text-white" /><p className={`mt-1 text-xs ${modelValid ? 'text-slate-500 dark:text-slate-400' : 'text-amber-700 dark:text-amber-300'}`}>{modelValid ? 'Ví dụ: gemini-4-carbon. Không cần tiền tố models/; model tùy chỉnh có thể cần Paid tier.' : 'Nhập ID bắt đầu bằng gemini-; chỉ dùng chữ, số, dấu chấm, gạch ngang hoặc gạch dưới.'}</p></div>}
@@ -159,7 +166,7 @@ export function AiSettings() {
             <fieldset className="mt-5"><legend className="text-sm font-semibold text-slate-800 dark:text-slate-200">Độ dài phản hồi</legend><div className="mt-2 grid gap-2 sm:grid-cols-3">{AI_LENGTHS.map(option => <label key={option.value} className={`cursor-pointer rounded-xl border p-3 transition ${draft.responseLength === option.value ? 'border-indigo-500 bg-indigo-50 dark:border-indigo-400 dark:bg-indigo-950/30' : 'border-slate-200 hover:border-indigo-300 dark:border-slate-700 dark:hover:border-indigo-500'}`}><input type="radio" name="ai-length" aria-label={option.label} checked={draft.responseLength === option.value} onChange={() => change('responseLength', option.value)} className="sr-only" /><span className="block text-sm font-semibold text-slate-900 dark:text-white">{option.label}</span><span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">{option.description}</span></label>)}</div></fieldset>
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
               <div><label htmlFor="ai-language" className="text-sm font-semibold text-slate-800 dark:text-slate-200">Ngôn ngữ trả lời</label><select id="ai-language" value={draft.language} onChange={event => change('language', event.target.value as AiPreferences['language'])} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-400 dark:border-slate-600 dark:bg-slate-900 dark:text-white">{AI_LANGUAGES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></div>
-              <div><label htmlFor="ai-thinking" className="text-sm font-semibold text-slate-800 dark:text-slate-200">Mức suy luận</label><select id="ai-thinking" value={draft.thinking} disabled={thinkingOptions.length === 1} onChange={event => change('thinking', event.target.value as AiPreferences['thinking'])} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-400 disabled:opacity-60 dark:border-slate-600 dark:bg-slate-900 dark:text-white">{AI_THINKING.filter(option => thinkingOptions.includes(option.value)).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{thinkingOptions.length === 1 ? 'Model tùy chỉnh dùng mức mặc định của Google.' : 'Tự động ưu tiên tốc độ; mức cao có thể chậm hơn và dùng nhiều quota.'}</p></div>
+              <details open={draft.thinking !== 'auto' ? true : undefined} className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><summary className="cursor-pointer text-sm font-semibold text-indigo-600 dark:text-indigo-400">Mức suy luận (nâng cao)</summary><div className="mt-2"><label htmlFor="ai-thinking" className="text-sm font-semibold text-slate-800 dark:text-slate-200">Mức suy luận</label><select id="ai-thinking" value={draft.thinking} disabled={thinkingOptions.length === 1} onChange={event => change('thinking', event.target.value as AiPreferences['thinking'])} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-400 disabled:opacity-60 dark:border-slate-600 dark:bg-slate-900 dark:text-white">{AI_THINKING.filter(option => thinkingOptions.includes(option.value)).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{thinkingOptions.length === 1 ? 'Model tùy chỉnh dùng mức mặc định của Google.' : 'Tự động ưu tiên tốc độ; mức cao có thể chậm hơn và dùng nhiều quota.'}</p></div></details>
             </div>
             <div className="mt-5 grid gap-3 sm:grid-cols-2">
               <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><span><span className="block text-sm font-semibold text-slate-900 dark:text-white">Hỏi thêm khi thiếu dữ liệu</span><span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">Không tự suy đoán số liệu cá nhân.</span></span><input type="checkbox" role="switch" aria-label="Hỏi thêm khi thiếu dữ liệu" checked={draft.askQuestions} onChange={event => change('askQuestions', event.target.checked)} className="h-5 w-5 shrink-0 accent-indigo-600" /></label>
@@ -167,13 +174,13 @@ export function AiSettings() {
             </div>
           </section>
 
-          <section className="lifeos-panel p-5 sm:p-6" aria-labelledby="ai-instructions-heading">
-            <h2 id="ai-instructions-heading" className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-white"><Info className="h-5 w-5 text-indigo-500" /> Hướng dẫn riêng</h2>
+          <section className="lifeos-panel p-5 sm:p-6" aria-labelledby="ai-instructions-heading"><details open={draft.customInstructions ? true : undefined}><summary className="cursor-pointer text-sm font-semibold text-indigo-600 dark:text-indigo-400">Hướng dẫn riêng (nâng cao)</summary>
+            <h2 id="ai-instructions-heading" className="mt-3 flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-white"><Info className="h-5 w-5 text-indigo-500" /> Hướng dẫn riêng</h2>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Thêm cách bạn muốn trợ lý làm việc. Hướng dẫn này được gửi kèm mỗi tin nhắn; không nhập khóa API, mật khẩu hoặc dữ liệu nhạy cảm.</p>
             <label htmlFor="ai-instructions" className="sr-only">Hướng dẫn riêng cho AI</label>
             <textarea id="ai-instructions" value={draft.customInstructions} onChange={event => change('customInstructions', event.target.value)} maxLength={MAX_AI_INSTRUCTIONS} rows={5} placeholder="Ví dụ: Ưu tiên ví dụ bằng VND; hỏi tôi trước khi đưa ra giả định về thu nhập hoặc chi tiêu." className="mt-4 w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm leading-6 text-slate-900 outline-none focus:border-indigo-400 dark:border-slate-600 dark:bg-slate-900 dark:text-white" />
             <p className="mt-1 text-right text-xs text-slate-500 dark:text-slate-400">{draft.customInstructions.length}/{MAX_AI_INSTRUCTIONS}</p>
-          </section>
+          </details></section>
         </div>
 
         <aside className="space-y-4 xl:sticky xl:top-24">

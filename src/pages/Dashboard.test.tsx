@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dashboard } from './Dashboard';
@@ -13,6 +13,8 @@ afterEach(() => { cleanup(); data.tasks = []; });
 describe('dashboard polish', () => {
   it('links to the assistant and explains empty chart data', () => {
     render(<MemoryRouter><Dashboard /></MemoryRouter>);
+    expect(screen.queryByRole('link', { name: 'Mở trợ lý AI' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Tóm tắt hôm nay bằng AI' }));
     expect(screen.getByRole('link', { name: 'Mở trợ lý AI' }).getAttribute('href')).toBe('/assistant');
     expect(screen.getByText('Chưa có giao dịch trong 7 ngày gần nhất.')).toBeTruthy();
     expect(screen.getByText('Chưa có chi tiêu trong 60 ngày gần nhất.')).toBeTruthy();

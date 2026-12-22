@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Check, ChevronDown, ChevronUp, Loader2, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { requestAiAction } from '../lib/ai';
@@ -27,6 +28,7 @@ interface Props {
   locked?: boolean;
   onApply?: (selection: AiApplySelection) => Promise<string | void>;
   applyLabel?: string;
+  secondaryLink?: { to: string; label: string };
 }
 
 const textActions: AiAction[] = ['note_summary', 'note_tasks', 'task_breakdown', 'finance_explain', 'transaction_category', 'finance_scenario', 'investment_explain', 'goal_plan', 'habit_plan', 'weekly_plan', 'progress_reflect', 'journal_reflect'];
@@ -35,9 +37,10 @@ const singleActions: AiAction[] = ['note_summary', 'note_tasks', 'task_breakdown
 const mutationActions: AiAction[] = ['note_tasks', 'task_breakdown', 'calendar_suggest', 'transaction_category', 'goal_plan', 'habit_plan'];
 const hasTextSelection = (action: AiAction) => action === 'note_summary' || action === 'note_tasks' || action === 'journal_reflect';
 const itemKey = (type: string, index: number) => `${type}:${index}`;
+const resultKeys = (result: AiActionResult | null, action: AiAction) => result ? [ ...(result.tasks || []).map((_, index) => itemKey('tasks', index)), ...(result.steps || []).map((_, index) => itemKey('steps', index)), ...(result.milestones || []).map((_, index) => itemKey('milestones', index)), ...(action === 'habit_plan' ? result.habits || [] : []).map((_, index) => itemKey('habits', index)), ...(result.slots || []).map((_, index) => itemKey('slots', index)), ...(result.categories || []).map((_, index) => itemKey('categories', index)) ] : [];
 const priorityLabels: Record<AiPriority, string> = { low: 'Thấp', medium: 'Trung bình', high: 'Cao', urgent: 'Khẩn cấp' };
 
-export function AiActionPanel({ actions, title = 'Hỏi AI', description = 'Chỉ dữ liệu bạn chọn ở đây được gửi tới Gemini. Không lưu lịch sử chat; AI không tự ghi dữ liệu.', triggerLabel = 'Hỏi AI', options = [], optionLabel = 'Chọn dữ liệu được gửi', textLabel = 'Nội dung bạn muốn gửi', textPlaceholder = 'Nhập hoặc dán nội dung…', initialText, openToken = 0, sourceKey, categories = [], calendar, scenarioKind = 'savings', locked = false, onApply, applyLabel = 'Xác nhận & lưu' }: Props) {
+export function AiActionPanel({ actions, title = 'Hỏi AI', description = 'Chỉ dữ liệu bạn chọn ở đây được gửi tới Gemini. Không lưu lịch sử chat; AI không tự ghi dữ liệu.', triggerLabel = 'Hỏi AI', options = [], optionLabel = 'Chọn dữ liệu được gửi', textLabel = 'Nội dung bạn muốn gửi', textPlaceholder = 'Nhập hoặc dán nội dung…', initialText, openToken = 0, sourceKey, categories = [], calendar, scenarioKind = 'savings', locked = false, onApply, applyLabel = 'Xác nhận & lưu', secondaryLink }: Props) {
   const { user } = useApp();
   const [open, setOpen] = useState(false);
   const [action, setAction] = useState<AiAction>(actions[0]);
@@ -53,18 +56,18 @@ export function AiActionPanel({ actions, title = 'Hỏi AI', description = 'Ch�
   const [deadline, setDeadline] = useState('');
   const [draft, setDraft] = useState<AiActionResult | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [applied, setApplied] = useState(false);
+  const [optionSearch, setOptionSearch] = useState('');
   const textarea = useRef<HTMLTextAreaElement>(null);
   const busy = useRef(false);
   const savingRef = useRef(false);
 
   useEffect(() => {
-    if (openToken > 0) { setOpen(true); setText(initialText || ''); setDraft(null); setChecked(new Set()); setConfirm(false); setApplied(false); setError(''); setNotice(''); }
+    if (openToken > 0) { setOpen(true); setText(initialText || ''); setDraft(null); setChecked(new Set()); setApplied(false); setError(''); setNotice(''); }
   }, [openToken]);
   useEffect(() => { if (initialText !== undefined && !openToken) setText(initialText); }, [initialText, openToken]);
 
@@ -73,8 +76,8 @@ export function AiActionPanel({ actions, title = 'Hỏi AI', description = 'Ch�
   const selectedOption = selectedOptions[0];
   const scenarios = action === 'finance_scenario' && remaining !== '' && monthly !== '' ? calculateFinanceScenarios({ kind, remaining: Number(remaining), monthly: Number(monthly), deadline: deadline || undefined }) : [];
 
-  const resetResult = () => { setDraft(null); setChecked(new Set()); setConfirm(false); setApplied(false); setNotice(''); setError(''); };
-  const changeAction = (next: AiAction) => { setAction(next); setSelected([]); setText(initialText || ''); setInstruction(''); setIncludeFree(false); setRemaining(''); setMonthly(''); setDeadline(''); resetResult(); };
+  const resetResult = () => { setDraft(null); setChecked(new Set()); setApplied(false); setNotice(''); setError(''); };
+  const changeAction = (next: AiAction) => { setAction(next); setSelected([]); setText(initialText || ''); setInstruction(''); setIncludeFree(false); setRemaining(''); setMonthly(''); setDeadline(''); setOptionSearch(''); resetResult(); };
   const toggleOption = (option: AiOption) => {
     const wasSelected = selected.includes(option.id);
     const next = singleActions.includes(action) ? wasSelected ? [] : [option.id] : wasSelected ? selected.filter(id => id !== option.id) : [...selected, option.id];
@@ -126,20 +129,20 @@ export function AiActionPanel({ actions, title = 'Hỏi AI', description = 'Ch�
         if (!available.length) setNotice('Không có khung giờ trống phù hợp trong ngày này.');
         result.slots = unique.map(slot => ({ ...slot, title: slot.title || selectedOption?.label || calendar.title || 'Thời gian tập trung' }));
       }
-      setDraft(result); setChecked(new Set()); setConfirm(false);
+      setDraft(result); setChecked(new Set(['note_tasks', 'task_breakdown', 'goal_plan', 'habit_plan', 'transaction_category'].includes(action) ? resultKeys(result, action).slice(0, action === 'transaction_category' ? 1 : undefined) : []));
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không thể hỏi AI. Vui lòng thử lại.'); }
     finally { busy.current = false; setPending(false); }
   };
 
   const toggleItem = (key: string) => {
     setChecked(previous => { const next = new Set(previous); if (next.has(key)) next.delete(key); else { if (action === 'transaction_category') next.clear(); next.add(key); } return next; });
-    setConfirm(false); setApplied(false);
+    setApplied(false);
   };
-  const keys = draft ? [ ...(draft.tasks || []).map((_, index) => itemKey('tasks', index)), ...(draft.steps || []).map((_, index) => itemKey('steps', index)), ...(draft.milestones || []).map((_, index) => itemKey('milestones', index)), ...(action === 'habit_plan' ? draft.habits || [] : []).map((_, index) => itemKey('habits', index)), ...(draft.slots || []).map((_, index) => itemKey('slots', index)), ...(draft.categories || []).map((_, index) => itemKey('categories', index)) ] : [];
+  const keys = resultKeys(draft, action);
   const selectedCount = keys.filter(key => checked.has(key)).length;
   const update = (type: keyof AiActionResult, index: number, value: unknown) => {
     setDraft(previous => { if (!previous) return previous; const values = [...(previous[type] as unknown[] || [])]; values[index] = value; return { ...previous, [type]: values }; });
-    setConfirm(false); setApplied(false);
+    setApplied(false);
   };
   const selectedValues = <T,>(values: T[] | undefined, type: string): T[] => (values || []).filter((_, index) => checked.has(itemKey(type, index)));
   const selectedSlots = selectedValues(draft?.slots, 'slots');
@@ -149,12 +152,12 @@ export function AiActionPanel({ actions, title = 'Hỏi AI', description = 'Ch�
     return [...conflicts.map(conflict => `${slot.start}–${slot.end}: trùng ${conflict.title}.`), ...(overlap ? [`${slot.start}–${slot.end}: trùng một khung giờ khác bạn chọn.`] : [])];
   }) : [];
   const apply = async () => {
-    if (!onApply || !confirm || !selectedCount || savingRef.current || slotErrors.length) return;
+    if (!onApply || !selectedCount || savingRef.current || slotErrors.length) return;
     const selection: AiApplySelection = { action, ...(selectedOption ? { sourceId: selectedOption.id } : action === 'note_tasks' && sourceKey ? { sourceId: sourceKey } : {}), tasks: selectedValues(draft?.tasks, 'tasks'), steps: selectedValues(draft?.steps, 'steps'), milestones: selectedValues(draft?.milestones, 'milestones'), habits: selectedValues(draft?.habits, 'habits'), slots: selectedSlots, categories: selectedValues(draft?.categories, 'categories') };
     if (action === 'task_breakdown' || action === 'goal_plan') { if (!selectedOption) { setError('Hãy chọn một mục hiện có để áp dụng gợi ý.'); return; } }
     if (selection.tasks?.some(task => !task.title.trim()) || selection.steps?.some(step => !step.trim()) || selection.milestones?.some(item => !item.trim()) || selection.habits?.some(habit => !habit.name.trim()) || selection.slots?.some(slot => !slot.title?.trim() || !slot.date || !slot.start || !slot.end)) { setError('Vui lòng điền đầy đủ các mục đã chọn.'); return; }
     savingRef.current = true; setSaving(true); setError(''); setNotice('');
-    try { const message = await onApply(selection); setApplied(true); setConfirm(false); setNotice(message || 'Đã áp dụng các mục đã chọn.'); }
+    try { const message = await onApply(selection); setApplied(true); setNotice(message || 'Đã áp dụng các mục đã chọn.'); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Không thể lưu. Vui lòng thử lại.'); }
     finally { savingRef.current = false; setSaving(false); }
   };
@@ -167,9 +170,9 @@ export function AiActionPanel({ actions, title = 'Hỏi AI', description = 'Ch�
     <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} disabled={locked} className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"><Sparkles className="h-4 w-4" />{triggerLabel}{open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}</button>
     {locked && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Nhật ký khóa không được gửi cho AI.</p>}
     {open && <div className="mt-3 space-y-3 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900 sm:p-4">
-      <div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold text-slate-900 dark:text-white">{title}</h3><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{description}</p></div><button type="button" onClick={() => setOpen(false)} aria-label="Đóng Hỏi AI" className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700"><X className="h-4 w-4" /></button></div>
+      <div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold text-slate-900 dark:text-white">{title}</h3><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{description}</p>{secondaryLink && <Link to={secondaryLink.to} className="mt-2 inline-flex text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400">{secondaryLink.label}</Link>}</div><button type="button" onClick={() => setOpen(false)} aria-label="Đóng Hỏi AI" className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700"><X className="h-4 w-4" /></button></div>
       {actions.length > 1 && <div className="flex flex-wrap gap-2" aria-label="Chọn chức năng AI">{actions.map(item => <button type="button" key={item} disabled={pending || saving} onClick={() => changeAction(item)} aria-pressed={action === item} className={action === item ? 'rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white' : buttonClass}>{AI_ACTION_LABELS[item]}</button>)}</div>}
-      {visibleOptions.length > 0 && <fieldset className="space-y-2"><legend className="mb-1 text-sm font-medium text-slate-700 dark:text-slate-200">{optionLabel}</legend><div className="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2 dark:border-slate-700">{visibleOptions.map(option => <label key={option.id} className="flex cursor-pointer items-start gap-2 rounded p-1 text-sm text-slate-700 hover:bg-indigo-50 dark:text-slate-200 dark:hover:bg-slate-800"><input type="checkbox" disabled={pending || saving} checked={selected.includes(option.id)} onChange={() => toggleOption(option)} className="mt-1 h-4 w-4 shrink-0 accent-indigo-600" /><span className="min-w-0 break-words">{option.label}</span></label>)}</div></fieldset>}
+      {visibleOptions.length > 0 && <fieldset className="space-y-2"><legend className="mb-1 text-sm font-medium text-slate-700 dark:text-slate-200">{optionLabel}</legend>{visibleOptions.length > 6 && <input aria-label="Tìm dữ liệu để gửi" placeholder="Tìm dữ liệu…" value={optionSearch} onChange={event => setOptionSearch(event.target.value)} className={fieldClass} />}<div className="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2 dark:border-slate-700">{visibleOptions.filter(option => option.label.toLocaleLowerCase('vi').includes(optionSearch.toLocaleLowerCase('vi'))).map(option => <label key={option.id} className="flex cursor-pointer items-start gap-2 rounded p-1 text-sm text-slate-700 hover:bg-indigo-50 dark:text-slate-200 dark:hover:bg-slate-800"><input type="checkbox" disabled={pending || saving} checked={selected.includes(option.id)} onChange={() => toggleOption(option)} className="mt-1 h-4 w-4 shrink-0 accent-indigo-600" /><span className="min-w-0 break-words">{option.label}</span></label>)}{!visibleOptions.some(option => option.label.toLocaleLowerCase('vi').includes(optionSearch.toLocaleLowerCase('vi'))) && <p className="p-1 text-xs text-slate-500 dark:text-slate-400">Không tìm thấy dữ liệu phù hợp.</p>}</div></fieldset>}
       {selectedOptions.length > 0 && !sourceActions.includes(action) && <details className="rounded-lg border border-slate-200 p-2 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300"><summary className="cursor-pointer font-medium">Xem dữ liệu sẽ gửi ({selectedOptions.length})</summary><ul className="mt-2 space-y-1">{selectedOptions.map(option => <li key={option.id}><strong>{option.label}:</strong> {option.value.slice(0, 400)}</li>)}</ul></details>}
       {textActions.includes(action) && <div><label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-200">{action === 'journal_reflect' ? 'Chỉ đoạn nhật ký bạn chọn' : textLabel}</label><textarea ref={textarea} aria-label={action === 'journal_reflect' ? 'Chỉ đoạn nhật ký bạn chọn' : textLabel} disabled={pending || saving} value={text} onChange={event => { setText(event.target.value); resetResult(); }} maxLength={4000} rows={action === 'transaction_category' ? 2 : 4} placeholder={textPlaceholder} className={`${fieldClass} resize-y`} />{hasTextSelection(action) && <button type="button" onClick={selectText} className="mt-1 text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400">Chỉ dùng đoạn đang bôi đen</button>}</div>}
       {action === 'calendar_suggest' && <div className="grid gap-2 sm:grid-cols-2"><label className="text-sm text-slate-700 dark:text-slate-200">Ngày<input type="date" value={date} onChange={event => { setDate(event.target.value); resetResult(); }} className={fieldClass} /></label><label className="text-sm text-slate-700 dark:text-slate-200">Thời lượng (phút)<input type="number" min={15} max={240} step={15} value={duration} onChange={event => { setDuration(Number(event.target.value)); resetResult(); }} className={fieldClass} /></label>{calendar && <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 sm:col-span-2"><input type="checkbox" checked={includeFree} onChange={event => setIncludeFree(event.target.checked)} className="accent-indigo-600" />Gửi khung giờ trống đã tính từ lịch (không gửi tên sự kiện)</label>}</div>}
@@ -180,14 +183,15 @@ export function AiActionPanel({ actions, title = 'Hỏi AI', description = 'Ch�
       {error && <p role="alert" className="rounded-lg bg-red-50 p-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>}
       {notice && <p role="status" className="rounded-lg bg-indigo-50 p-2 text-sm text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300">{notice}</p>}
       {action === 'finance_scenario' && scenarios.length > 0 && <div className="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700"><h4 className="mb-2 font-semibold text-slate-900 dark:text-white">Kịch bản tính trong ứng dụng</h4><ul className="space-y-1 text-slate-700 dark:text-slate-200">{scenarios.map(item => <li key={item.label}>{describeScenario(item, kind)}</li>)}</ul></div>}
-      {draft && <div className="space-y-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold text-slate-900 dark:text-white">Xem trước gợi ý</h4>{keys.length > 0 && onApply && mutationActions.includes(action) && <button type="button" onClick={() => { setChecked(selectedCount === keys.length ? new Set() : new Set(action === 'transaction_category' ? keys.slice(0, 1) : keys)); setConfirm(false); }} className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400">{selectedCount === keys.length ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}</button>}</div>
+      {draft && <div className="space-y-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><div className="flex items-center justify-between gap-2"><h4 className="font-semibold text-slate-900 dark:text-white">Xem trước gợi ý</h4>{keys.length > 0 && onApply && mutationActions.includes(action) && action !== 'transaction_category' && <button type="button" onClick={() => { setChecked(selectedCount === keys.length ? new Set() : new Set(keys)); }} className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400">{selectedCount === keys.length ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}</button>}</div>
+        {onApply && mutationActions.includes(action) && selectedCount > 0 && <p className="text-xs text-slate-500 dark:text-slate-400">{action === 'transaction_category' ? 'Danh mục đầu tiên được chọn sẵn; bạn có thể chọn một danh mục khác trước khi áp dụng.' : 'Các gợi ý đã chọn sẵn khi phù hợp; bạn có thể bỏ chọn hoặc chỉnh sửa trước khi lưu.'}</p>}
         {draft.summary && <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700 dark:text-slate-200">{draft.summary}</p>}
         {draft.tasks?.map((task, index) => <div key={itemKey('tasks', index)} className="flex items-start gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-700">{checkbox(itemKey('tasks', index), `Chọn công việc ${index + 1}`)}<div className="grid flex-1 gap-2 sm:grid-cols-2"><input aria-label={`Tiêu đề công việc ${index + 1}`} value={task.title} onChange={event => update('tasks', index, { ...task, title: event.target.value })} className={fieldClass} /><select aria-label={`Ưu tiên công việc ${index + 1}`} value={task.priority || ''} onChange={event => update('tasks', index, { ...task, priority: event.target.value || undefined })} className={fieldClass}><option value="">Ưu tiên: mặc định</option>{Object.entries(priorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><input aria-label={`Hạn công việc ${index + 1}`} type="date" value={task.dueDate || ''} onChange={event => update('tasks', index, { ...task, dueDate: event.target.value || undefined })} className={fieldClass} /><textarea aria-label={`Bước nhỏ công việc ${index + 1}`} rows={2} placeholder="Mỗi bước một dòng" value={task.steps?.join('\n') || ''} onChange={event => update('tasks', index, { ...task, steps: event.target.value.split('\n') })} className={fieldClass} /></div></div>)}
         {(['steps', 'milestones', 'categories'] as const).map(type => draft[type]?.map((value, index) => <label key={itemKey(type, index)} className="flex items-center gap-2">{checkbox(itemKey(type, index), `Chọn ${type === 'steps' ? 'bước' : type === 'milestones' ? 'mốc' : 'danh mục'} ${index + 1}`)}<input aria-label={`${type === 'steps' ? 'Bước' : type === 'milestones' ? 'Mốc' : 'Danh mục'} ${index + 1}`} value={value} onChange={event => update(type, index, event.target.value)} className={fieldClass} /></label>))}
         {action === 'habit_plan' && draft.habits?.map((habit, index) => <div key={itemKey('habits', index)} className="flex items-center gap-2">{checkbox(itemKey('habits', index), `Chọn thói quen ${index + 1}`)}<input aria-label={`Thói quen ${index + 1}`} value={habit.name} onChange={event => update('habits', index, { ...habit, name: event.target.value })} className={fieldClass} /><select aria-label={`Tần suất thói quen ${index + 1}`} value={habit.frequency} onChange={event => update('habits', index, { ...habit, frequency: event.target.value as AiHabitSuggestion['frequency'] })} className={fieldClass}><option value="daily">Hằng ngày</option><option value="weekly">Hằng tuần</option></select></div>)}
         {draft.slots?.map((slot, index) => <div key={itemKey('slots', index)} className="flex items-start gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-700">{checkbox(itemKey('slots', index), `Chọn khung giờ ${index + 1}`)}<div className="grid flex-1 gap-2 sm:grid-cols-2"><input aria-label={`Tên sự kiện ${index + 1}`} value={slot.title || ''} onChange={event => update('slots', index, { ...slot, title: event.target.value })} className={fieldClass} /><input aria-label={`Ngày sự kiện ${index + 1}`} type="date" value={slot.date} onChange={event => update('slots', index, { ...slot, date: event.target.value })} className={fieldClass} /><input aria-label={`Giờ bắt đầu ${index + 1}`} type="time" value={slot.start} onChange={event => update('slots', index, { ...slot, start: event.target.value })} className={fieldClass} /><input aria-label={`Giờ kết thúc ${index + 1}`} type="time" value={slot.end} onChange={event => update('slots', index, { ...slot, end: event.target.value })} className={fieldClass} /></div></div>)}
         {slotErrors.length > 0 && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{slotErrors.join(' ')}</p>}
-        {onApply && mutationActions.includes(action) && keys.length > 0 && <div className="space-y-2"><label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200"><input type="checkbox" checked={confirm} disabled={!selectedCount || applied} onChange={event => setConfirm(event.target.checked)} className="accent-indigo-600" />Tôi đã xem trước và xác nhận các mục đã chọn.</label><button type="button" disabled={!confirm || !selectedCount || saving || applied || slotErrors.length > 0} onClick={() => void apply()} className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{saving ? 'Đang lưu…' : applied ? 'Đã áp dụng' : applyLabel}</button><p className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400"><ShieldCheck className="h-3.5 w-3.5" />Không có thay đổi nào trước khi bạn xác nhận.</p></div>}
+        {onApply && mutationActions.includes(action) && keys.length > 0 && <div className="space-y-2"><button type="button" disabled={!selectedCount || saving || applied || slotErrors.length > 0} onClick={() => void apply()} className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{saving ? 'Đang lưu…' : applied ? 'Đã áp dụng' : applyLabel}{!saving && !applied && selectedCount > 0 && <span aria-hidden="true"> ({selectedCount})</span>}</button><p className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400"><ShieldCheck className="h-3.5 w-3.5" />Chỉ lưu khi bạn bấm nút xác nhận; có thể bỏ chọn hoặc sửa trước khi lưu.</p></div>}
       </div>}
     </div>}
   </section>;

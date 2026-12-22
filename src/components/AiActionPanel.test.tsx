@@ -25,10 +25,12 @@ describe('AI action panel', () => {
     expect(vi.mocked(requestAiAction).mock.calls[0][0]).toEqual({ action: 'note_tasks', text: 'Nội dung A' });
     expect(JSON.stringify(vi.mocked(requestAiAction).mock.calls[0][0])).not.toContain('Nội dung B');
     expect(apply).not.toHaveBeenCalled();
+    expect((screen.getByRole('button', { name: 'Xác nhận & lưu' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByLabelText('Tôi đã xem trước và xác nhận các mục đã chọn.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ chọn tất cả' }));
     expect((screen.getByRole('button', { name: 'Xác nhận & lưu' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByLabelText('Chọn công việc 1'));
     fireEvent.change(screen.getByLabelText('Tiêu đề công việc 1'), { target: { value: 'Việc đã sửa' } });
-    fireEvent.click(screen.getByLabelText('Tôi đã xem trước và xác nhận các mục đã chọn.'));
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận & lưu' }));
     await waitFor(() => expect(apply).toHaveBeenCalledOnce());
     expect(apply.mock.calls[0][0]).toMatchObject({ action: 'note_tasks', sourceId: 'a', tasks: [{ title: 'Việc đã sửa' }] });

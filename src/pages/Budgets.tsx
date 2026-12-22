@@ -151,6 +151,7 @@ export function Budgets() {
                       <span className="text-gray-600 dark:text-gray-400 font-medium">{financeUnavailable ? '—' : `${budget.spent.toLocaleString('vi-VN')} ₫`}</span>
                       <span className="text-gray-900 dark:text-white font-medium">{budget.limit.toLocaleString('vi-VN')} ₫</span>
                     </div>
+                    <p className={`mt-2 text-sm font-semibold ${budget.limit - budget.spent < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{financeUnavailable ? 'Chưa có dữ liệu để tính số còn lại.' : `${budget.limit - budget.spent < 0 ? 'Vượt hạn mức' : 'Còn lại'}: ${Math.abs(budget.limit - budget.spent).toLocaleString('vi-VN')} ₫`}</p>
                   </div>
                 </div>
               </div>
@@ -173,11 +174,12 @@ export function Budgets() {
                   <div className="min-w-0">
                     <h3 className="font-bold text-gray-900 dark:text-white text-lg truncate">{debt.person} <span className="text-sm font-normal text-gray-500 dark:text-gray-400">({debt.type === 'owe' ? 'Tôi đang nợ' : 'Người khác nợ tôi'})</span></h3>
                     <p className={`font-bold text-lg mt-0.5 ${debt.type === 'owe' ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>{debt.amount.toLocaleString('vi-VN')} ₫</p>
-                    {getDebtPaid(debt) > 0 && <p className="text-xs text-gray-500">Đã thanh toán: {getDebtPaid(debt).toLocaleString('vi-VN')} ₫ • Còn: {getDebtRemaining(debt).toLocaleString('vi-VN')} ₫</p>}
+                    <p className="mt-1 text-xs font-semibold text-gray-600 dark:text-gray-300">Còn: {getDebtRemaining(debt).toLocaleString('vi-VN')} ₫{getDebtPaid(debt) > 0 ? ` • Đã thanh toán: ${getDebtPaid(debt).toLocaleString('vi-VN')} ₫` : ''}</p>
+                    {debt.dueDate && <p className="mt-1 text-xs text-gray-500">Hạn: {format(parseLocalDate(debt.dueDate), 'dd/MM/yyyy')}</p>}
                     {debt.description && <p className="text-sm text-gray-500 dark:text-gray-400 mt-1 truncate">{debt.description}</p>}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {!debt.completed && <button onClick={() => openPayment(debt)} className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl text-sm font-medium transition-colors whitespace-nowrap">Thanh toán</button>}
                   {(debt.completed || getDebtPaid(debt) > 0) && <button onClick={() => undoDebt(debt.id)} disabled={actionPending} className="px-4 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600 rounded-xl text-sm font-medium transition-colors whitespace-nowrap">Hoàn tác lần cuối</button>}
                   <button onClick={() => handleEditDebt(debt)} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"><Edit2 className="w-5 h-5 text-gray-500" /></button>

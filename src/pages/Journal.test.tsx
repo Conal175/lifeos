@@ -14,6 +14,15 @@ vi.mock('../lib/ai', () => ({ requestAiAction: vi.fn() }));
 afterEach(() => { cleanup(); vi.mocked(requestAiAction).mockReset(); });
 
 describe('Journal AI privacy', () => {
+  it('locks new entries by default and only enables AI after explicit unlocking', () => {
+    render(<JournalPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Viết nhật ký' }));
+    expect((screen.getByRole('button', { name: 'Hỏi AI về đoạn đã chọn' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByText('Theo dõi sức khỏe & quyền riêng tư'));
+    fireEvent.click(screen.getByLabelText('Khóa nhật ký (không gửi AI)'));
+    expect((screen.getByRole('button', { name: 'Hỏi AI về đoạn đã chọn' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('does not offer AI on locked entries and never fills an unlocked entry automatically', () => {
     const { container } = render(<JournalPage />);
     const locked = container.querySelector('[data-journal-entry="locked"]') as HTMLElement;

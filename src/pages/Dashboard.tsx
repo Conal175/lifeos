@@ -3,14 +3,14 @@ import { useApp } from '../context/AppContext';
 import { Link } from 'react-router-dom';
 import { useTableData } from '../hooks/useData';
 import { Transaction, Task, SavingsGoal, Event, Debt, Investment, Budget } from '../types';
-import { Wallet, ArrowUpRight, ArrowDownRight, Target, AlertTriangle, Sparkles, ChevronRight, Hand, User, BarChart3 } from 'lucide-react';
+import { Wallet, ArrowUpRight, ArrowDownRight, Target, AlertTriangle, ChevronRight, Hand, User, BarChart3, CalendarDays, ListChecks, Plus } from 'lucide-react';
 import { PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from 'recharts';
 import { format, eachDayOfInterval } from 'date-fns';
 import { vi } from 'date-fns/locale';
-import { getLocalDateString, getDaysAgo, isDateOverdue, parseToLocalDateString, todayDate } from '../utils/date';
+import { getLocalDateString, getDaysAgo, getDaysFromNow, isDateOverdue, parseToLocalDateString, todayDate, calendarDate } from '../utils/date';
 import { getBudgetSpent, summarizeTransactions } from '../utils/finance';
 import { DataFeedback } from '../components/DataFeedback';
-import { getEventOccurrence } from '../utils/calendar';
+import { eventTime, getEventOccurrence } from '../utils/calendar';
 import { AiActionPanel } from '../components/AiActionPanel';
 
 const avatars = ['👤', '👨', '👩', '🧑', '👨‍💼', '👩‍💼'];
@@ -62,7 +62,9 @@ export function Dashboard() {
     .map(([name, value], index) => ({ name, value, color: categoryColors[index % categoryColors.length] }));
 
   const todayEvents = events.filter(e => getEventOccurrence(e, getLocalDateString()));
-  const overdueTasks = tasks.filter(t => !t.completed && isDateOverdue(t.dueDate));
+  const todayOpenTasks = tasks.filter(task => task.dueDate?.split('T')[0] === getLocalDateString() && !task.completed && task.status !== 'done');
+  const overdueTasks = tasks.filter(t => !t.completed && t.status !== 'done' && isDateOverdue(t.dueDate));
+  const upcomingEvents = Array.from({ length: 7 }, (_, index) => getDaysFromNow(index)).flatMap(day => events.filter(event => getEventOccurrence(event, day)).map(event => ({ event, day }))).filter((item, index, items) => items.findIndex(other => other.event.id === item.event.id) === index).sort((a, b) => calendarDate(a.day).localeCompare(calendarDate(b.day)) || eventTime(a.event.startDate, '08:00').localeCompare(eventTime(b.event.startDate, '08:00')));
   const taskCompletionToday = todayTasks > 0 ? (completedToday / todayTasks) * 100 : 0;
 
   return (
@@ -89,13 +91,9 @@ export function Dashboard() {
         </div>
       </div>
 
-      <Link to="/assistant" className="lifeos-panel group flex items-center gap-4 p-4 transition hover:border-indigo-300 hover:shadow-md dark:hover:border-indigo-500 sm:p-5" aria-label="Mở trợ lý AI">
-        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 text-white"><Sparkles className="h-5 w-5" /></div>
-        <div className="min-w-0 flex-1"><p className="font-semibold text-slate-900 dark:text-white">Cần một góc nhìn mới? Hỏi trợ lý AI.</p><p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Lập kế hoạch, sắp xếp công việc và tìm ý tưởng mới.</p></div>
-        <ChevronRight className="h-5 w-5 shrink-0 text-indigo-500 transition group-hover:translate-x-1" />
-      </Link>
+      <section className="lifeos-panel p-4 sm:p-5" aria-label="Hành động hôm nay"><div className="mb-4 flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold text-slate-900 dark:text-white">Hành động hôm nay</h2><Link to="/tasks?new=1" className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-600 hover:underline dark:text-indigo-400"><Plus className="h-4 w-4" /> Thêm công việc</Link></div><div className="grid gap-3 md:grid-cols-3"><div className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><Link to="/tasks?filter=today" className="flex items-center justify-between gap-2 text-sm font-semibold text-slate-900 dark:text-white"><span className="flex items-center gap-2"><ListChecks className="h-4 w-4 text-indigo-500" /> Cần làm hôm nay ({todayOpenTasks.length})</span><ChevronRight className="h-4 w-4 text-indigo-500" /></Link><ul className="mt-2 space-y-1 text-xs text-slate-600 dark:text-slate-300">{todayOpenTasks.length ? todayOpenTasks.slice(0, 3).map(task => <li key={task.id} className="truncate">{task.title}</li>) : <li>Không có việc cần làm hôm nay.</li>}</ul></div><div className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><Link to="/tasks?filter=overdue" className="flex items-center justify-between gap-2 text-sm font-semibold text-slate-900 dark:text-white"><span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4 text-amber-500" /> Quá hạn ({overdueTasks.length})</span><ChevronRight className="h-4 w-4 text-indigo-500" /></Link><ul className="mt-2 space-y-1 text-xs text-slate-600 dark:text-slate-300">{overdueTasks.length ? overdueTasks.slice(0, 3).map(task => <li key={task.id} className="truncate">{task.title}</li>) : <li>Không có việc quá hạn.</li>}</ul></div><div className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><Link to="/calendar" className="flex items-center justify-between gap-2 text-sm font-semibold text-slate-900 dark:text-white"><span className="flex items-center gap-2"><CalendarDays className="h-4 w-4 text-indigo-500" /> Sự kiện sắp tới ({upcomingEvents.length})</span><ChevronRight className="h-4 w-4 text-indigo-500" /></Link><ul className="mt-2 space-y-1 text-xs text-slate-600 dark:text-slate-300">{upcomingEvents.length ? upcomingEvents.slice(0, 3).map(({ event, day }) => <li key={event.id} className="truncate">{format(day, 'dd/MM')} · {event.title}</li>) : <li>Không có sự kiện trong 7 ngày tới.</li>}</ul></div></div></section>
 
-      <AiActionPanel actions={['dashboard_summary']} title="Tóm tắt hôm nay" triggerLabel="Tóm tắt hôm nay bằng AI" description="Chọn phạm vi dữ liệu muốn gửi. Không tự gửi nhật ký, dữ liệu khóa hoặc các phạm vi chưa chọn." optionLabel="Chọn phạm vi dữ liệu" options={[{ id: 'today-tasks', label: 'Công việc hôm nay', value: `${todayTasks} việc; ${completedToday} hoàn thành. ${tasks.filter(task => task.dueDate?.split('T')[0] === getLocalDateString()).map(task => task.title).slice(0, 10).join('; ')}` }, { id: 'today-events', label: 'Sự kiện hôm nay', value: `${todayEvents.length} sự kiện. ${todayEvents.map(event => event.title).slice(0, 10).join('; ')}` }, { id: 'overdue-tasks', label: 'Công việc quá hạn', value: `${overdueTasks.length} công việc quá hạn. ${overdueTasks.map(task => task.title).slice(0, 10).join('; ')}` }, { id: 'finance', label: 'Thu/chi 60 ngày', value: `Thu ${totalIncome} ₫; chi ${totalExpense} ₫; chênh lệch ${balance} ₫.` }, { id: 'budgets', label: 'Ngân sách', value: budgetsWithCalculatedSpent.slice(0, 10).map(budget => `${budget.name}: ${budget.spent}/${budget.limit} ₫`).join('; ') || 'Không có ngân sách.' }, { id: 'debts', label: 'Khoản nợ quá hạn', value: `${debts.filter(debt => !debt.completed && isDateOverdue(debt.dueDate)).length} khoản nợ quá hạn.` }]} />
+      <AiActionPanel actions={['dashboard_summary']} title="Tóm tắt hôm nay" triggerLabel="Tóm tắt hôm nay bằng AI" description="Chọn phạm vi dữ liệu muốn gửi. Không tự gửi nhật ký, dữ liệu khóa hoặc các phạm vi chưa chọn." optionLabel="Chọn phạm vi dữ liệu" secondaryLink={{ to: '/assistant', label: 'Mở trợ lý AI' }} options={[{ id: 'today-tasks', label: 'Công việc hôm nay', value: `${todayTasks} việc; ${completedToday} hoàn thành. ${tasks.filter(task => task.dueDate?.split('T')[0] === getLocalDateString()).map(task => task.title).slice(0, 10).join('; ')}` }, { id: 'today-events', label: 'Sự kiện hôm nay', value: `${todayEvents.length} sự kiện. ${todayEvents.map(event => event.title).slice(0, 10).join('; ')}` }, { id: 'overdue-tasks', label: 'Công việc quá hạn', value: `${overdueTasks.length} công việc quá hạn. ${overdueTasks.map(task => task.title).slice(0, 10).join('; ')}` }, { id: 'finance', label: 'Thu/chi 60 ngày', value: `Thu ${totalIncome} ₫; chi ${totalExpense} ₫; chênh lệch ${balance} ₫.` }, { id: 'budgets', label: 'Ngân sách', value: budgetsWithCalculatedSpent.slice(0, 10).map(budget => `${budget.name}: ${budget.spent}/${budget.limit} ₫`).join('; ') || 'Không có ngân sách.' }, { id: 'debts', label: 'Khoản nợ quá hạn', value: `${debts.filter(debt => !debt.completed && isDateOverdue(debt.dueDate)).length} khoản nợ quá hạn.` }]} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="lifeos-panel p-4 sm:p-5">

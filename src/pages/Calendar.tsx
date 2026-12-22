@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData';
 import { Event, Task } from '../types';
@@ -46,7 +47,8 @@ export function CalendarPage() {
 
   const [currentDate, setCurrentDate] = useState(todayDate());
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>('week');
+  const mobile = useIsMobile();
+  const [viewMode, setViewMode] = useState<ViewMode>(() => mobile ? 'day' : 'week');
   const [showModal, setShowModal] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
@@ -157,11 +159,19 @@ export function CalendarPage() {
 
   const openAddModal = (date?: Date, clickHour?: number) => {
     const d = date || todayDate();
-    const startH = clickHour !== undefined ? clickHour : 9;
+    const startH = clickHour !== undefined ? Math.max(START_HOUR, Math.min(clickHour, END_HOUR)) : 9;
     const endH = startH + 1;
-    setForm({ ...form, startDate: calendarDate(d), endDate: calendarDate(d), startTime: `${startH.toString().padStart(2, '0')}:00`, endTime: endH > 23 ? '23:59' : `${endH.toString().padStart(2, '0')}:00`, recurringDays: [d.getDay()], recurringEndDate: '' });
-    setEditingEventId(null);
-    setShowModal(true);
+    setForm({ title: '', description: '', startDate: calendarDate(d), endDate: calendarDate(d), startTime: `${startH.toString().padStart(2, '0')}:00`, endTime: endH > 23 ? '23:59' : `${endH.toString().padStart(2, '0')}:00`, color: eventColors[0], recurring: '', recurringDays: [d.getDay()], recurringEndDate: '' });
+    setValidationError(''); setEditingEventId(null); setShowModal(true);
+  };
+
+  const changeStartTime = (value: string) => {
+    const toMinutes = (time: string) => { const [hour, minute] = time.split(':').map(Number); return hour * 60 + (minute || 0); };
+    const previous = toMinutes(form.startTime); const end = toMinutes(form.endTime); const next = toMinutes(value);
+    if (!Number.isFinite(next) || form.startDate !== form.endDate) { setForm({ ...form, startTime: value }); return; }
+    const duration = end > previous ? end - previous : 60;
+    const target = Math.min(next + duration, 23 * 60 + 59);
+    setForm({ ...form, startTime: value, endTime: `${String(Math.floor(target / 60)).padStart(2, '0')}:${String(target % 60).padStart(2, '0')}` });
   };
 
   const openEditModal = (e: any) => {
@@ -229,7 +239,7 @@ export function CalendarPage() {
         <div className="flex max-w-full flex-wrap items-center gap-2">
           <button onClick={() => setShowSuggestions(!showSuggestions)} className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-colors ${showSuggestions ? 'bg-amber-500 text-white shadow-sm' : 'bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-900/20 dark:text-amber-400'}`}><Lightbulb className="w-5 h-5" /> Gợi ý thời gian rảnh</button>
           <div className="flex border dark:border-gray-600 rounded-lg overflow-hidden bg-white dark:bg-gray-800">
-            {(['day', 'week', 'month'] as ViewMode[]).map(v => <button key={v} onClick={() => setViewMode(v)} className={`px-4 py-1.5 text-sm font-medium transition-colors ${viewMode === v ? 'bg-indigo-600 text-white' : 'hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>{v === 'day' ? 'Ngày' : v === 'week' ? 'Tuần' : 'Tháng'}</button>)}
+            {(['day', 'week', 'month'] as ViewMode[]).map(v => <button key={v} type="button" aria-pressed={viewMode === v} onClick={() => setViewMode(v)} className={`px-4 py-1.5 text-sm font-medium transition-colors ${viewMode === v ? 'bg-indigo-600 text-white' : 'hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>{v === 'day' ? 'Ngày' : v === 'week' ? 'Tuần' : 'Tháng'}</button>)}
           </div>
           <button onClick={() => openAddModal()} className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 transition-colors text-white px-4 py-2 rounded-lg shadow-sm"><Plus className="w-5 h-5" /> Sự kiện</button>
         </div>
@@ -268,8 +278,8 @@ export function CalendarPage() {
             {calendarDays.map((day, i) => {
               const dayEvents = getEventsForDate(day);
               return (
-                <div key={i} onClick={() => { setSelectedDate(day); setCurrentDate(day); setViewMode('day'); }} className={`min-h-[120px] p-2 border-b border-r dark:border-gray-700 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors ${!isSameMonth(day, currentDate) ? 'opacity-40 bg-gray-50/50 dark:bg-gray-900/50' : ''} ${selectedDate && calendarDate(selectedDate) === calendarDate(day) ? 'ring-2 ring-inset ring-indigo-400' : ''}`}>
-                  <div className="flex justify-between mb-2"><div className={`w-7 h-7 flex items-center justify-center rounded-full font-medium ${isSameDay(day, today) ? 'bg-indigo-600 text-white' : 'dark:text-white'}`}>{format(day, 'd')}</div></div>
+                <div key={i} onClick={() => openAddModal(day)} className={`min-h-[120px] p-2 border-b border-r dark:border-gray-700 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors ${!isSameMonth(day, currentDate) ? 'opacity-40 bg-gray-50/50 dark:bg-gray-900/50' : ''} ${selectedDate && calendarDate(selectedDate) === calendarDate(day) ? 'ring-2 ring-inset ring-indigo-400' : ''}`}>
+                  <div className="flex justify-between mb-2"><button type="button" aria-label={`Xem ngày ${format(day, 'dd/MM/yyyy')}`} onClick={event => { event.stopPropagation(); setSelectedDate(day); setCurrentDate(day); setViewMode('day'); }} className={`w-7 h-7 flex items-center justify-center rounded-full font-medium ${isSameDay(day, today) ? 'bg-indigo-600 text-white' : 'dark:text-white hover:bg-indigo-100 dark:hover:bg-indigo-900/30'}`}>{format(day, 'd')}</button></div>
                   <div className="space-y-1">
                     {dayEvents.slice(0, 4).map(e => (
                       <div key={e.id} onClick={(ev) => { ev.stopPropagation(); openEditModal(e); }} className="text-[11px] px-1.5 py-1 rounded truncate text-white shadow-sm hover:brightness-90 transition-all cursor-pointer" style={{ backgroundColor: e.color }}>
@@ -308,8 +318,8 @@ export function CalendarPage() {
               {weekDays.map((d, i) => {
                 const dayEvents = getEventsForDate(d);
                 return (
-                  <div key={i} className={`relative border-r dark:border-gray-700 last:border-r-0 ${isSameDay(d, today) ? 'bg-indigo-50/30 dark:bg-indigo-900/10' : ''}`} style={{ height: `${DISPLAY_HOURS.length * HOUR_HEIGHT}px` }} onDoubleClick={(e) => { const rect = e.currentTarget.getBoundingClientRect(); const y = e.clientY - rect.top; openAddModal(d, Math.floor(y / HOUR_HEIGHT) + START_HOUR); }}>
-                    <div className="absolute inset-0 pointer-events-none">{DISPLAY_HOURS.map(h => <div key={h} className="border-b dark:border-gray-700/50" style={{ height: `${HOUR_HEIGHT}px` }}></div>)}</div>
+                  <div key={i} className={`relative border-r dark:border-gray-700 last:border-r-0 ${isSameDay(d, today) ? 'bg-indigo-50/30 dark:bg-indigo-900/10' : ''}`} style={{ height: `${DISPLAY_HOURS.length * HOUR_HEIGHT}px` }} onClick={(e) => { const rect = e.currentTarget.getBoundingClientRect(); const y = e.clientY - rect.top; openAddModal(d, Math.floor(y / HOUR_HEIGHT) + START_HOUR); }}>
+                    <div className="absolute inset-0">{DISPLAY_HOURS.map(h => <button key={h} type="button" aria-label={`Thêm sự kiện ${format(d, 'dd/MM')} lúc ${h.toString().padStart(2, '0')}:00`} onClick={event => { event.stopPropagation(); openAddModal(d, h); }} className="block w-full border-b border-gray-200/60 text-left hover:bg-indigo-100/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 dark:border-gray-700/50 dark:hover:bg-indigo-900/20" style={{ height: `${HOUR_HEIGHT}px` }} />)}</div>
                     {dayEvents.map(e => {
                       const style = getEventStyle(e, d);
                       if (style.height === '0px') return null;
@@ -344,8 +354,8 @@ export function CalendarPage() {
                  <div className="relative border-r dark:border-gray-700 bg-white dark:bg-gray-800 z-10">
                    {DISPLAY_HOURS.map(h => <div key={h} className="text-sm font-medium text-gray-500 text-right pr-4 pt-2 border-b dark:border-gray-700" style={{ height: `${HOUR_HEIGHT}px` }}>{`${h.toString().padStart(2, '0')}:00`}</div>)}
                  </div>
-                 <div className="relative bg-gray-50/30 dark:bg-gray-900/20" style={{ height: `${DISPLAY_HOURS.length * HOUR_HEIGHT}px` }} onDoubleClick={(e) => { const rect = e.currentTarget.getBoundingClientRect(); const y = e.clientY - rect.top; openAddModal(currentDate, Math.floor(y / HOUR_HEIGHT) + START_HOUR); }}>
-                    {DISPLAY_HOURS.map(h => <div key={h} className="border-b dark:border-gray-700/50 pointer-events-none" style={{ height: `${HOUR_HEIGHT}px` }}></div>)}
+                 <div className="relative bg-gray-50/30 dark:bg-gray-900/20" style={{ height: `${DISPLAY_HOURS.length * HOUR_HEIGHT}px` }} onClick={(e) => { const rect = e.currentTarget.getBoundingClientRect(); const y = e.clientY - rect.top; openAddModal(currentDate, Math.floor(y / HOUR_HEIGHT) + START_HOUR); }}>
+                    {DISPLAY_HOURS.map(h => <button key={h} type="button" aria-label={`Thêm sự kiện ${format(currentDate, 'dd/MM')} lúc ${h.toString().padStart(2, '0')}:00`} onClick={event => { event.stopPropagation(); openAddModal(currentDate, h); }} className="block w-full border-b border-gray-200/60 text-left hover:bg-indigo-100/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 dark:border-gray-700/50 dark:hover:bg-indigo-900/20" style={{ height: `${HOUR_HEIGHT}px` }} />)}
                     {getEventsForDate(currentDate).map(e => {
                        const style = getEventStyle(e, currentDate);
                        if (style.height === '0px') return null;
@@ -463,17 +473,17 @@ export function CalendarPage() {
               <DataFeedback mutationError={eventMutationError || validationError} />
               <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Tiêu đề sự kiện *</label><input type="text" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} className="w-full p-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-indigo-500 bg-gray-50 dark:bg-gray-800" required placeholder="VD: Họp dự án..." /></div>
               <div className="grid grid-cols-2 gap-4 bg-gray-50 dark:bg-gray-900/50 p-4 rounded-xl border dark:border-gray-700">
-                <div className="space-y-2"><label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">Bắt đầu</label><input type="date" value={form.startDate} onChange={e => setForm({ ...form, startDate: e.target.value, endDate: form.endDate || e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /><input type="time" value={form.startTime} onChange={e => setForm({ ...form, startTime: e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /></div>
-                <div className="space-y-2"><label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">Kết thúc</label><input type="date" value={form.endDate} onChange={e => setForm({ ...form, endDate: e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /><input type="time" value={form.endTime} onChange={e => setForm({ ...form, endTime: e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /></div>
-                <div className="space-y-2 col-span-2 pt-2 border-t dark:border-gray-700">
+                <div className="space-y-2"><label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">Bắt đầu</label><input type="date" aria-label="Ngày bắt đầu" value={form.startDate} onChange={e => setForm({ ...form, startDate: e.target.value, endDate: !form.endDate || form.endDate === form.startDate ? e.target.value : form.endDate })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /><input type="time" aria-label="Giờ bắt đầu" value={form.startTime} onChange={e => changeStartTime(e.target.value)} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /></div>
+                <div className="space-y-2"><label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">Kết thúc</label><input type="date" aria-label="Ngày kết thúc" value={form.endDate} onChange={e => setForm({ ...form, endDate: e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /><input type="time" aria-label="Giờ kết thúc" value={form.endTime} onChange={e => setForm({ ...form, endTime: e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /></div>
+              </div>
+              <details open={editingEventId ? true : undefined} className="rounded-xl border border-gray-200 p-3 dark:border-gray-700"><summary className="cursor-pointer text-sm font-medium text-indigo-600 dark:text-indigo-400">Tùy chọn nâng cao (lặp lại, ghi chú, màu)</summary><div className="mt-3 space-y-4"><div className="space-y-2">
                   <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1"><Repeat className="w-3 h-3"/> Lặp lại sự kiện</label>
                   <select value={form.recurring} onChange={e => { const val = e.target.value; let days = form.recurringDays; if (val === 'weekly_custom' && days.length === 0) { const dStr = form.startDate; const d = dStr ? parseLocalDate(dStr) : todayDate(); days = [d.getDay()]; } setForm({ ...form, recurring: val as any, recurringDays: days }); }} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500"><option value="">Không lặp lại</option><option value="daily">Hằng ngày</option><option value="weekly">Hằng tuần (Cùng thứ)</option><option value="weekly_custom">Tùy chọn thứ trong tuần</option><option value="monthly">Hằng tháng (Cùng ngày)</option></select>
                   {form.recurring === 'weekly_custom' && <div className="flex gap-1 mt-2">{[{ l: 'T2', v: 1 }, { l: 'T3', v: 2 }, { l: 'T4', v: 3 }, { l: 'T5', v: 4 }, { l: 'T6', v: 5 }, { l: 'T7', v: 6 }, { l: 'CN', v: 0 }].map(day => { const isSelected = form.recurringDays.includes(day.v); return <button key={day.v} type="button" onClick={() => { const next = isSelected ? form.recurringDays.filter(d => d !== day.v) : [...form.recurringDays, day.v]; setForm({...form, recurringDays: next}); }} className={`flex-1 py-1.5 text-xs font-bold rounded-md transition-colors border ${isSelected ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'}`}>{day.l}</button> })}</div>}
                   {form.recurring && <div className="mt-3 pt-2 border-t border-dashed dark:border-gray-700"><label className="block text-xs font-bold text-gray-500 mb-1">Lặp lại đến ngày (Tùy chọn)</label><input type="date" value={form.recurringEndDate} onChange={e => setForm({...form, recurringEndDate: e.target.value})} min={form.startDate} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" /></div>}
                 </div>
-              </div>
               <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Ghi chú thêm</label><textarea value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} className="w-full p-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white resize-none bg-gray-50 dark:bg-gray-800 focus:ring-2 focus:ring-indigo-500" rows={2} placeholder="Nhập ghi chú..." /></div>
-              <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Phân loại màu sắc</label><div className="flex gap-3 flex-wrap">{eventColors.map(color => <button key={color} type="button" onClick={() => setForm({ ...form, color })} className={`w-8 h-8 rounded-full transition-all duration-200 ${form.color === color ? 'ring-4 ring-offset-2 ring-indigo-200 dark:ring-offset-gray-800 scale-110 shadow-lg' : 'hover:scale-110 opacity-80 hover:opacity-100'}`} style={{ backgroundColor: color }} />)}</div></div>
+              <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Phân loại màu sắc</label><div className="flex gap-3 flex-wrap">{eventColors.map(color => <button key={color} type="button" onClick={() => setForm({ ...form, color })} className={`w-8 h-8 rounded-full transition-all duration-200 ${form.color === color ? 'ring-4 ring-offset-2 ring-indigo-200 dark:ring-offset-gray-800 scale-110 shadow-lg' : 'hover:scale-110 opacity-80 hover:opacity-100'}`} style={{ backgroundColor: color }} />)}</div></div></div></details>
               <div className="pt-3 flex gap-3"><button type="button" onClick={closeModal} className="flex-1 py-3 border dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-xl font-bold hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">Hủy</button><button type="submit" disabled={isSaving} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl font-bold transition-colors shadow-md shadow-indigo-500/25 disabled:opacity-50">{editingEventId ? 'Cập nhật' : 'Lưu sự kiện'}</button></div>
             </form>
           </div>

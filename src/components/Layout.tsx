@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData'; // <-- ĐÃ THÊM REACT QUERY
@@ -8,8 +8,9 @@ import {
   LayoutDashboard, Wallet, CheckSquare,
   BookOpen, FileBarChart, Settings, Bell,
   Menu, X, LogOut, User, Moon, Sun, Globe,
-  ChevronDown, ChevronRight, Sparkles, Bot, Settings2
+  ChevronDown, ChevronRight, Sparkles, Bot, Settings2, Plus, CalendarDays, MoreHorizontal
 } from 'lucide-react';
+import { QuickAdd } from './QuickAdd';
 
 interface NavGroup {
   label: string;
@@ -69,6 +70,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const closeQuickAdd = useCallback(() => setShowQuickAdd(false), []);
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { setSidebarOpen(false); setShowNotifications(false); setShowProfile(false); }
@@ -76,13 +79,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, []);
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => {
-    const set = new Set<string>();
-    navGroups.forEach(g => {
-      if (g.children.some(c => location.pathname === c.path)) set.add(g.label);
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set(navGroups.map(group => group.label)));
+  useEffect(() => {
+    setSidebarOpen(false);
+    setExpandedGroups(previous => {
+      const group = navGroups.find(item => item.children.some(child => child.path === location.pathname));
+      return group && !previous.has(group.label) ? new Set([...previous, group.label]) : previous;
     });
-    return set;
-  });
+  }, [location.pathname]);
 
   // Đếm số thông báo (Bây giờ mảng luôn có giá trị nên sẽ không bao giờ lỗi)
   const unreadCount = notifications.filter(n => !n.read).length;
@@ -258,7 +262,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                                   : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-white'
                               }`}
                             >
-                              <span className="text-base">{child.emoji}</span>
+                              <span className="text-base" aria-hidden="true">{child.emoji}</span>
                               <span>{child.label}</span>
                             </Link>
                           </li>
@@ -322,6 +326,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <header className="hidden lg:flex items-center justify-between px-8 py-4 lg:ml-64 sticky top-0 bg-gray-50/80 dark:bg-gray-900/80 backdrop-blur-sm border-b border-gray-200/70 dark:border-gray-800 z-30">
         <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400"><span className="font-medium text-gray-700 dark:text-gray-200">Life OS</span><ChevronRight className="h-4 w-4 text-gray-400" aria-hidden="true" /><span aria-current="page">{currentPage}</span></div>
         <div className="flex items-center gap-3">
+          <button type="button" onClick={() => setShowQuickAdd(true)} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"><Plus className="h-4 w-4" /> Thêm nhanh</button>
           <button onClick={toggleTheme} aria-label={theme === 'light' ? 'Bật chế độ tối' : 'Bật chế độ sáng'} className="p-2.5 hover:bg-white dark:hover:bg-gray-800 rounded-xl shadow-sm border border-transparent dark:border-gray-700 transition-all text-gray-600 dark:text-gray-300">
             {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
           </button>
@@ -376,10 +381,27 @@ export function Layout({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main Content */}
-      <main className="lg:ml-64 min-h-screen pb-20 lg:pb-0">
+      <main className="lg:ml-64 min-h-screen pb-24 lg:pb-0">
         {Boolean(profileError || preferenceError) && <div className="px-4 pt-4 md:px-6"><DataFeedback error={profileError} mutationError={preferenceError} onRetry={retryProfile} /></div>}
         {children}
       </main>
+
+      <nav aria-label="Điều hướng nhanh trên điện thoại" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-slate-200 bg-white/95 px-1 pt-1 backdrop-blur dark:border-slate-700 dark:bg-gray-800/95 lg:hidden" style={{ paddingBottom: 'max(0.35rem, env(safe-area-inset-bottom))' }}>
+        {[
+          { label: 'Tổng quan', path: '/dashboard', icon: LayoutDashboard },
+          { label: 'Công việc', path: '/tasks', icon: CheckSquare },
+          { label: 'Thêm', path: '', icon: Plus },
+          { label: 'Lịch', path: '/calendar', icon: CalendarDays },
+          { label: 'Khác', path: '', icon: MoreHorizontal },
+        ].map(item => {
+          const Icon = item.icon;
+          const active = item.path ? location.pathname === item.path : item.label === 'Khác' && !['/dashboard', '/tasks', '/calendar'].includes(location.pathname);
+          const className = `flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[11px] font-semibold ${active ? 'text-indigo-600 dark:text-indigo-300' : 'text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-300'}`;
+          if (item.path) return <Link key={item.label} to={item.path} aria-current={active ? 'page' : undefined} className={className}><Icon className="h-5 w-5" /><span>{item.label}</span></Link>;
+          return <button key={item.label} type="button" aria-label={item.label} aria-expanded={item.label === 'Khác' ? sidebarOpen : showQuickAdd} onClick={() => item.label === 'Khác' ? setSidebarOpen(true) : setShowQuickAdd(true)} className={className}><Icon className={`h-5 w-5 ${item.label === 'Thêm' ? 'rounded-md bg-indigo-600 p-0.5 text-white' : ''}`} /><span>{item.label}</span></button>;
+        })}
+      </nav>
+      {showQuickAdd && <QuickAdd onClose={closeQuickAdd} />}
     </div>
   );
 }

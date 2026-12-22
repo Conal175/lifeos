@@ -20,6 +20,7 @@ describe('AI assistant', () => {
   it('shows a quick prompt without sending it automatically', async () => {
     render(<Assistant />);
     await screen.findByText('Đã cấu hình Gemini');
+    expect(screen.getByRole('button', { name: 'Lập kế hoạch hôm nay' }).closest('form')).toBe(screen.getByLabelText('Tin nhắn cho trợ lý AI').closest('form'));
     fireEvent.click(screen.getByRole('button', { name: 'Lập kế hoạch hôm nay' }));
     expect((screen.getByLabelText('Tin nhắn cho trợ lý AI') as HTMLTextAreaElement).value).toContain('3 việc');
     expect(sendAiMessage).not.toHaveBeenCalled();

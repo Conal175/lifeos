@@ -96,7 +96,7 @@ export function Finance() {
     if (amount === null) { setValidationError('Số tiền phải lớn hơn 0 và tối đa 2 chữ số thập phân.'); return; }
     setValidationError('');
     const tagsArray = formData.tags.split(',').map(t => t.trim()).filter(t => t);
-    const txData = { type: formData.type, amount, category: formData.category, description: formData.description, tags: tagsArray, date: formData.date };
+    const txData = { type: formData.type, amount, category: editingTransaction || categories.includes(formData.category) ? formData.category : categories[0], description: formData.description, tags: tagsArray, date: formData.date };
     const saved = editingTransaction ? await updateRecord({ id: editingTransaction, data: txData }) : await addRecord({ ...txData, userId: user?.id });
     if (saved) { resetForm(); setShowModal(false); }
   };
@@ -228,24 +228,19 @@ export function Finance() {
             </div>
             <form onSubmit={handleSubmit} className="p-4 space-y-4">
               <DataFeedback mutationError={mutationError || validationError} />
-              <div className="flex gap-2">
+              <div><label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Số tiền (₫) *</label><input aria-label="Số tiền" type="number" inputMode="decimal" step="0.01" min="0.01" required value={formData.amount} onChange={e => setFormData({ ...formData, amount: e.target.value })} placeholder="Số tiền *" className="w-full px-4 py-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white text-lg font-semibold" /></div>
+              <div className="flex gap-2" aria-label="Loại giao dịch">
                 <button type="button" onClick={() => setFormData({ ...formData, type: 'income' })} className={`flex-1 py-3 rounded-xl font-medium ${formData.type === 'income' ? 'bg-green-600 text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400'}`}>Thu nhập</button>
                 <button type="button" onClick={() => setFormData({ ...formData, type: 'expense' })} className={`flex-1 py-3 rounded-xl font-medium ${formData.type === 'expense' ? 'bg-red-600 text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400'}`}>Chi tiêu</button>
                 <button type="button" onClick={() => setFormData({ ...formData, type: 'transfer' })} className={`flex-1 py-3 rounded-xl font-medium ${formData.type === 'transfer' ? 'bg-blue-600 text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400'}`}>Chuyển tiền</button>
               </div>
-              <input type="number" required value={formData.amount} onChange={e => setFormData({ ...formData, amount: e.target.value })} placeholder="Số tiền *" className="w-full px-4 py-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white" />
-              
-              {/* SELECT BOX CHỈ HIỂN THỊ CÁC NGÂN SÁCH ĐÃ TẠO */}
-              <select value={formData.category} onChange={e => setFormData({ ...formData, category: e.target.value })} className="w-full px-4 py-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white">
-                {categories.map((cat, i) => (
-                  <option key={i} value={cat}>{cat}</option>
-                ))}
-              </select>
-
-              <input type="text" value={formData.description} onChange={e => setFormData({ ...formData, description: e.target.value })} placeholder="Mô tả..." className="w-full px-4 py-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white" />
+              <div><label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Danh mục</label><select aria-label="Danh mục giao dịch" value={editingTransaction || categories.includes(formData.category) ? formData.category : categories[0]} onChange={e => setFormData({ ...formData, category: e.target.value })} className="w-full px-4 py-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white">{editingTransaction && !categories.includes(formData.category) && <option value={formData.category}>{formData.category}</option>}{categories.map((cat, i) => <option key={i} value={cat}>{cat}</option>)}</select></div>
               <AiActionPanel actions={['transaction_category']} title="AI gợi ý danh mục" triggerLabel="Gợi ý danh mục bằng AI" description="Chỉ nội dung bạn nhập được gửi; danh mục chỉ áp dụng vào biểu mẫu sau khi xác nhận." textLabel="Nội dung giao dịch" initialText={formData.description} categories={categories} onApply={applyCategory} applyLabel="Áp dụng danh mục" />
-              <input type="text" value={formData.tags} onChange={e => setFormData({ ...formData, tags: e.target.value })} placeholder="Tags (phẩy cách nhau)..." className="w-full px-4 py-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white" />
-              <input type="date" required value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} className="w-full px-4 py-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white" />
+              <details open={editingTransaction ? true : undefined} className="rounded-xl border border-gray-200 p-3 dark:border-gray-700"><summary className="cursor-pointer text-sm font-medium text-indigo-600 dark:text-indigo-400">Chi tiết (mô tả, thẻ, ngày)</summary><div className="mt-3 space-y-3">
+                <input type="text" aria-label="Mô tả giao dịch" value={formData.description} onChange={e => setFormData({ ...formData, description: e.target.value })} placeholder="Mô tả..." className="w-full px-4 py-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white" />
+                <input type="text" aria-label="Thẻ giao dịch" value={formData.tags} onChange={e => setFormData({ ...formData, tags: e.target.value })} placeholder="Tags (phẩy cách nhau)..." className="w-full px-4 py-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white" />
+                <input type="date" aria-label="Ngày giao dịch" required value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} className="w-full px-4 py-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white" />
+              </div></details>
               <button type="submit" disabled={isSaving} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl font-semibold transition-colors disabled:opacity-50">{editingTransaction ? 'Cập nhật' : 'Thêm giao dịch'}</button>
             </form>
           </div>

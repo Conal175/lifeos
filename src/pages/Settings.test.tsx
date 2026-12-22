@@ -22,6 +22,13 @@ beforeEach(() => { vi.clearAllMocks(); invalidateQueries.mockResolvedValue(undef
 afterEach(cleanup);
 
 describe('cloud backup settings', () => {
+  it('groups AI configuration under general settings without duplicating the tab', () => {
+    render(<MemoryRouter><Settings /></MemoryRouter>);
+    expect(screen.queryByRole('link', { name: 'Cài đặt trợ lý AI' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cài đặt' }));
+    expect(screen.getByRole('link', { name: 'Cài đặt trợ lý AI' }).getAttribute('href')).toBe('/assistant/settings');
+  });
+
   it('exports a real cloud snapshot and downloads JSON', async () => {
     vi.mocked(exportCloudBackup).mockResolvedValue({ app: 'lifeos', version: 1, data: { notes: [{ id: 'n1', title: 'Ghi chú' }] } });
     dataTab(); fireEvent.click(screen.getByRole('button', { name: 'Xuất dữ liệu (JSON)' }));
