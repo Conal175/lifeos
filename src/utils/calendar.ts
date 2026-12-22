@@ -40,7 +40,7 @@ export function getEventOccurrence(event: Pick<Event, 'startDate' | 'endDate' | 
   return null;
 }
 
-export function eventDayMinutes(event: Pick<Event, 'startDate' | 'endDate'>, target: string | Date) {
+export function eventDayMinutes(event: Pick<Event, 'startDate' | 'endDate' | 'recurring'>, target: string | Date) {
   const day = typeof target === 'string' ? eventDate(target) : calendarDate(target);
   const occurrence = getEventOccurrence(event, day);
   if (!occurrence) return null;

@@ -3,6 +3,7 @@ import { useTableData } from '../hooks/useData';
 import { Transaction, Task, Budget, SavingsGoal } from '../types';
 import { subMonths, subWeeks } from 'date-fns';
 import { DataFeedback } from '../components/DataFeedback';
+import { AiActionPanel } from '../components/AiActionPanel';
 import { getBudgetSpent, summarizeTransactions } from '../utils/finance';
 import { parseLocalDate, todayDate } from '../utils/date';
 
@@ -43,6 +44,8 @@ export function Reports() {
           </div>
         </div>
       </div>
+
+      <AiActionPanel actions={['finance_explain']} title="AI giải thích báo cáo" description="Chọn các phần báo cáo bạn muốn gửi; AI chỉ giải thích số liệu đã tính, không tự sửa dữ liệu." optionLabel="Chọn phần báo cáo" options={[{ id: 'totals', label: `Thu/chi kỳ ${period === 'week' ? 'tuần' : period === 'month' ? 'tháng' : 'năm'}`, value: `Tổng thu ${totalIncome} ₫; tổng chi ${totalExpense} ₫; chênh lệch ${net} ₫; tỷ lệ tiết kiệm ${savingsRate.toFixed(1)}%; không có số dư đầu kỳ/tài khoản.` }, ...budgetsWithCalculatedSpent.slice(0, 10).map(budget => ({ id: budget.id, label: `Ngân sách: ${budget.name}`, value: `Đã chi ${budget.spent} ₫ / ${budget.limit} ₫ trong chu kỳ hiện tại.` })), ...savingsGoals.slice(0, 9).map(goal => ({ id: goal.id, label: `Quỹ: ${goal.name}`, value: `Hiện có ${goal.current} ₫ / mục tiêu ${goal.target} ₫.` }))]} />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
         <div className="bg-white dark:bg-gray-800 p-4 rounded-xl border dark:border-gray-700"><p className="text-gray-500">Thu – chi trong kỳ</p><p className="text-xl font-bold dark:text-white">{financeUnavailable ? '—' : `${net.toLocaleString('vi-VN')} ₫`}</p><p className="text-xs text-gray-500">Không có số dư đầu kỳ/tài khoản.</p></div>

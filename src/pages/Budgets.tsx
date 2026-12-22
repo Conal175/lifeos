@@ -10,6 +10,7 @@ import { getBudgetSpent, getDebtPaid, getDebtRemaining, parsePositiveAmount } fr
 import { deleteDebtRecord, recordDebtPayment, undoDebtPayment } from '../lib/supabase';
 import { generateId } from '../utils/storage';
 import { DataFeedback } from '../components/DataFeedback';
+import { AiActionPanel } from '../components/AiActionPanel';
 
 export function Budgets() {
   const { user } = useApp();
@@ -111,6 +112,8 @@ export function Budgets() {
         <div><h1 className="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2"><Wallet className="w-7 h-7 text-indigo-600" /> Ngân sách & Quản lý Nợ</h1></div>
         <button onClick={() => { if (activeTab === 'budgets') { resetBudgetForm(); setShowBudgetModal(true); } else { resetDebtForm(); setShowDebtModal(true); } }} className="flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white px-5 py-2.5 rounded-xl font-medium"><Plus className="w-5 h-5" /> {activeTab === 'budgets' ? 'Thêm ngân sách' : 'Thêm khoản nợ'}</button>
       </div>
+
+      <AiActionPanel actions={['finance_explain', 'finance_scenario']} title="AI cho ngân sách & nợ" description="Chọn dữ liệu để giải thích hoặc tính kịch bản. AI không tự sửa ngân sách, giao dịch hay thanh toán." optionLabel="Chọn ngân sách hoặc khoản nợ" options={[...budgetsWithCalculatedSpent.map(budget => ({ id: budget.id, label: `Ngân sách: ${budget.name}`, value: `Hạn mức ${budget.limit} ₫; đã chi ${budget.spent} ₫; chu kỳ ${budget.period}; từ ${budget.currentCycleStart} đến ${budget.currentCycleEnd}.`, actions: ['finance_explain'] as const })), ...debts.map(debt => ({ id: debt.id, label: `Khoản nợ: ${debt.person}`, value: `${debt.type === 'owe' ? 'Tôi nợ' : 'Người khác nợ tôi'}; tổng ${debt.amount} ₫; còn ${getDebtRemaining(debt)} ₫; hạn ${debt.dueDate || 'chưa có'}.`, actions: (debt.type === 'owe' ? ['finance_explain', 'finance_scenario'] : ['finance_explain']) as ('finance_explain' | 'finance_scenario')[], scenario: { kind: 'debt' as const, remaining: getDebtRemaining(debt), monthly: 0, deadline: debt.dueDate || undefined } }))].map(option => ({ ...option, actions: [...option.actions] }))} scenarioKind="debt" />
 
       <div className="flex gap-1 p-1 bg-gray-100 dark:bg-gray-800 rounded-xl w-fit">
         <button onClick={() => setActiveTab('budgets')} className={`px-5 py-2.5 rounded-lg font-medium ${activeTab === 'budgets' ? 'bg-white dark:bg-gray-700 text-indigo-600 shadow-sm' : 'text-gray-500'}`}>💰 Ngân sách ({budgets.length})</button>

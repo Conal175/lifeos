@@ -7,6 +7,8 @@ import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isSam
 import { vi } from 'date-fns/locale';
 import { calendarDate, parseLocalDate, todayDate } from '../utils/date';
 import { DataFeedback } from '../components/DataFeedback';
+import { AiActionPanel, type AiApplySelection } from '../components/AiActionPanel';
+import { applyAiCalendarSlots } from '../utils/ai-apply';
 import { eventDate, eventDayMinutes, eventTime, eventTimeRange, getEventOccurrence } from '../utils/calendar';
 
 type ViewMode = 'month' | 'week' | 'day';
@@ -211,6 +213,8 @@ export function CalendarPage() {
     updateTask({ id: taskId, data: { subtasks: task.subtasks?.filter(s => s.id !== subtaskId) || [] } });
   };
 
+  const applyAi = (selection: AiApplySelection) => applyAiCalendarSlots(selection.slots || [], events, tasks, addEvent, user?.id, retryEvents, retryTasks);
+
   const today = todayDate();
   if (isLoading) return <div className="p-6 flex justify-center"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div>;
 
@@ -222,7 +226,7 @@ export function CalendarPage() {
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">📅 Lịch & Sự kiện</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400">{events.length} sự kiện · {taskEvents.length} công việc & bước nhỏ</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
           <button onClick={() => setShowSuggestions(!showSuggestions)} className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-colors ${showSuggestions ? 'bg-amber-500 text-white shadow-sm' : 'bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-900/20 dark:text-amber-400'}`}><Lightbulb className="w-5 h-5" /> Gợi ý thời gian rảnh</button>
           <div className="flex border dark:border-gray-600 rounded-lg overflow-hidden bg-white dark:bg-gray-800">
             {(['day', 'week', 'month'] as ViewMode[]).map(v => <button key={v} onClick={() => setViewMode(v)} className={`px-4 py-1.5 text-sm font-medium transition-colors ${viewMode === v ? 'bg-indigo-600 text-white' : 'hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>{v === 'day' ? 'Ngày' : v === 'week' ? 'Tuần' : 'Tháng'}</button>)}
@@ -230,6 +234,8 @@ export function CalendarPage() {
           <button onClick={() => openAddModal()} className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 transition-colors text-white px-4 py-2 rounded-lg shadow-sm"><Plus className="w-5 h-5" /> Sự kiện</button>
         </div>
       </div>
+
+      <AiActionPanel actions={['calendar_suggest']} title="AI cho lịch" description="Khung giờ được kiểm tra với sự kiện, lịch lặp và bước nhỏ có giờ. Chỉ lưu các khung giờ bạn chọn và xác nhận." optionLabel="Chọn sự kiện muốn gửi (tùy chọn)" options={events.map(event => ({ id: event.id, label: event.title, value: `${event.startDate} đến ${event.endDate}${event.recurring ? `; lặp ${event.recurring}` : ''}` }))} calendar={{ events, tasks }} onApply={applyAi} />
 
       {showSuggestions && (
         <div className="bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-900/20 dark:to-orange-900/20 rounded-xl border border-amber-200 dark:border-amber-800 overflow-hidden animate-fadeIn">

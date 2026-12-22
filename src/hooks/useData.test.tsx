@@ -30,6 +30,15 @@ describe('table data', () => {
     await act(async () => { await result.current.refetch(); });
     await waitFor(() => expect(result.current.data).toEqual([{ id: '1' }]));
   });
+  it('uses explicit AI IDs as idempotent inserts', async () => {
+    vi.mocked(fetchUserData).mockResolvedValue([]);
+    vi.mocked(insertData).mockResolvedValue(undefined);
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useTableData('tasks'), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await act(async () => { await result.current.addRecord({ id: 'stable-id', title: 'Việc' }); });
+    expect(insertData).toHaveBeenCalledWith('tasks', { id: 'stable-id', title: 'Việc', userId: 'user-1' }, true);
+  });
   it('awaits mutations and reports failures without success', async () => {
     vi.mocked(fetchUserData).mockResolvedValue([]);
     vi.mocked(insertData).mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValueOnce(undefined);

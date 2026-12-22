@@ -169,6 +169,7 @@ export interface Habit {
   color: string;
   streak: number;
   completedDates: string[];
+  frequency?: 'daily' | 'weekly';
 }
 
 export interface Activity {

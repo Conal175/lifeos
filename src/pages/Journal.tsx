@@ -8,6 +8,7 @@ import { vi } from 'date-fns/locale';
 import { XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Area, Bar, ComposedChart } from 'recharts';
 import { getLocalDateString, parseLocalDate, todayDate } from '../utils/date';
 import { DataFeedback } from '../components/DataFeedback';
+import { AiActionPanel } from '../components/AiActionPanel';
 
 const moodEmojis = ['😢', '😟', '😐', '😊', '😄'];
 const moodLabels = ['Rất buồn', 'Buồn', 'Bình thường', 'Vui', 'Rất vui'];
@@ -29,6 +30,9 @@ export function JournalPage() {
   const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'week' | 'month' | 'year' | 'custom'>('all');
   const [moodFilter, setMoodFilter] = useState<number | null>(null);
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
+  const [journalAiText, setJournalAiText] = useState('');
+  const [journalAiToken, setJournalAiToken] = useState(0);
+  const [editorSelection, setEditorSelection] = useState('');
 
   const [form, setForm] = useState({
     date: getLocalDateString(),
@@ -129,7 +133,15 @@ export function JournalPage() {
     if (saved) { resetForm(); setShowModal(false); }
   };
 
-  const resetForm = () => { setForm({ date: getLocalDateString(), content: '', mood: 3, weight: undefined, sleepHours: undefined }); setEditId(null); };
+  const resetForm = () => { setForm({ date: getLocalDateString(), content: '', mood: 3, weight: undefined, sleepHours: undefined }); setEditId(null); setEditorSelection(''); };
+  const askAboutEntry = (entry: Journal) => {
+    if (entry.locked) return;
+    const selection = window.getSelection();
+    const anchor = selection?.anchorNode;
+    const element = anchor instanceof Element ? anchor : anchor?.parentElement;
+    const selected = element?.closest('[data-journal-entry]')?.getAttribute('data-journal-entry') === entry.id ? selection?.toString().trim() || '' : '';
+    setJournalAiText(selected); setJournalAiToken(value => value + 1);
+  };
 
   if (isLoading) return <div className="p-6 flex justify-center"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div>;
 
@@ -146,6 +158,8 @@ export function JournalPage() {
           <button onClick={() => { resetForm(); setShowModal(true); }} className="flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 transition-colors shadow-sm text-white px-4 py-2 rounded-lg font-medium"><Plus className="w-5 h-5" /> Viết nhật ký</button>
         </div>
       </div>
+
+      <AiActionPanel actions={['journal_reflect']} title="AI cho đoạn nhật ký" description="Chỉ đoạn bạn chủ động chọn hoặc dán được gửi; không gửi nhật ký khóa và không tự sửa nhật ký." triggerLabel="Hỏi AI về đoạn nhật ký" initialText={journalAiText} openToken={journalAiToken} locked={Boolean(editId && journal.find(entry => entry.id === editId)?.locked)} />
 
       <div className="flex flex-wrap gap-2 text-sm"><input aria-label="Tìm nhật ký" placeholder="Tìm nhật ký..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className="border rounded p-2 dark:bg-gray-700 dark:text-white" /><select aria-label="Khoảng ngày" value={dateFilter} onChange={e => setDateFilter(e.target.value as typeof dateFilter)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="all">Tất cả ngày</option><option value="today">Hôm nay</option><option value="week">Tuần này</option><option value="month">Tháng này</option><option value="year">Năm này</option></select><select aria-label="Tâm trạng" value={moodFilter ?? ''} onChange={e => setMoodFilter(e.target.value ? Number(e.target.value) : null)} className="border rounded p-2 dark:bg-gray-700 dark:text-white"><option value="">Tất cả tâm trạng</option>{moodLabels.map((label, index) => <option key={label} value={index + 1}>{label}</option>)}</select><button onClick={() => setSortOrder(sortOrder === 'desc' ? 'asc' : 'desc')} className="border rounded px-3">{sortOrder === 'desc' ? 'Mới nhất' : 'Cũ nhất'}</button></div>
       {/* Stats Cards */}
@@ -187,7 +201,7 @@ export function JournalPage() {
             const completedActs = activities.map(a => ({ ...a, log: a.logs.find(l => l.date === entry.date) })).filter(a => a.log);
 
             return (
-              <div key={entry.id} className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border dark:border-gray-700 overflow-hidden flex flex-col md:flex-row hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors">
+              <div key={entry.id} data-journal-entry={entry.id} className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border dark:border-gray-700 overflow-hidden flex flex-col md:flex-row hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors">
                 <div className="w-full md:w-28 flex-shrink-0 flex flex-row md:flex-col items-center justify-between md:justify-center p-4 border-b md:border-b-0 md:border-r dark:border-gray-700" style={{ backgroundColor: `${moodColors[entry.mood - 1]}15` }}>
                   <div className="text-center">
                     <span className="text-2xl font-bold dark:text-white block">{format(entryDate, 'd')}</span>
@@ -199,7 +213,9 @@ export function JournalPage() {
                   <div className="flex justify-between mb-3">
                     <h3 className="font-bold text-lg dark:text-white capitalize">{format(entryDate, "EEEE", { locale: vi })}</h3>
                     <div className="flex gap-1">
-                      <button onClick={() => { setForm({ date: entry.date, content: entry.content, mood: entry.mood, weight: entry.weight || undefined, sleepHours: entry.sleepHours || undefined }); setEditId(entry.id); setShowModal(true); }} className="p-1.5 hover:bg-amber-50 dark:hover:bg-amber-900/20 rounded-lg transition-colors" title="Sửa bài viết"><Edit2 className="w-4 h-4 text-amber-500" /></button>
+                      {!entry.locked && <button type="button" onClick={() => askAboutEntry(entry)} className="inline-flex items-center gap-1 rounded-lg px-2 text-xs font-medium text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-900/20"><Sparkles className="h-4 w-4" />Hỏi AI về đoạn</button>}
+                      {entry.locked && <span className="self-center text-xs text-amber-700 dark:text-amber-300">Đã khóa</span>}
+                      <button onClick={() => { setForm({ date: entry.date, content: entry.content, mood: entry.mood, weight: entry.weight || undefined, sleepHours: entry.sleepHours || undefined }); setEditId(entry.id); setEditorSelection(''); setShowModal(true); }} className="p-1.5 hover:bg-amber-50 dark:hover:bg-amber-900/20 rounded-lg transition-colors" title="Sửa bài viết"><Edit2 className="w-4 h-4 text-amber-500" /></button>
                       <button onClick={() => deleteJ(entry.id)} className="p-1.5 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors" title="Xóa bài viết"><Trash2 className="w-4 h-4 text-red-500" /></button>
                     </div>
                   </div>
@@ -268,7 +284,8 @@ export function JournalPage() {
                 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Nội dung nhật ký *</label>
-                  <textarea value={form.content} onChange={e => setForm({ ...form, content: e.target.value })} className="w-full p-4 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white h-48 resize-none focus:ring-2 focus:ring-indigo-500 leading-relaxed shadow-sm" placeholder="Hôm nay có điều gì đặc biệt xảy ra với bạn?" required />
+                  <textarea value={form.content} onChange={e => { setForm({ ...form, content: e.target.value }); setEditorSelection(''); }} onSelect={e => { const field = e.currentTarget; if (field.selectionStart !== field.selectionEnd) setEditorSelection(field.value.slice(field.selectionStart, field.selectionEnd)); }} className="w-full p-4 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white h-48 resize-none focus:ring-2 focus:ring-indigo-500 leading-relaxed shadow-sm" placeholder="Hôm nay có điều gì đặc biệt xảy ra với bạn?" required />
+                  <AiActionPanel actions={['journal_reflect']} title="AI cho đoạn đang chọn" triggerLabel="Hỏi AI về đoạn đã chọn" description="Bôi đen một đoạn trong nhật ký trước; không gửi toàn bộ bài hoặc nhật ký khóa." initialText={editorSelection} locked={Boolean(editId && journal.find(entry => entry.id === editId)?.locked)} />
                 </div>
               </form>
             </div>

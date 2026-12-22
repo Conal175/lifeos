@@ -8,6 +8,9 @@ import { vi } from 'date-fns/locale';
 import { BarChart, Bar, ResponsiveContainer, Tooltip } from 'recharts';
 import { getLocalDateString, getDaysFromNow, calendarDate, todayDate, calculateStreak } from '../utils/date';
 import { DataFeedback } from '../components/DataFeedback';
+import { AiActionPanel, type AiApplySelection } from '../components/AiActionPanel';
+import type { AiAction } from '../../shared/ai-actions';
+import { aiMilestoneId, aiRecordId, normalizeAiTitle, uniqueAiTitles } from '../utils/ai-planning';
 
 const activityPresets = [
   { name: 'Chạy bộ', icon: '🏃', color: '#ef4444', unit: 'km', targetPerDay: 5 },
@@ -119,6 +122,32 @@ export function SelfDevelopment() {
     updateHab({ id: habitId, data: { completedDates: newDates } });
   };
 
+  const applyAi = async (selection: AiApplySelection) => {
+    if (selection.action === 'goal_plan') {
+      if (!selection.sourceId || !selection.milestones?.length) throw new Error('Hãy chọn mục tiêu và ít nhất một mốc.');
+      const latest = await retryGoals?.();
+      if (latest?.error) throw new Error('Không thể kiểm tra mục tiêu hiện tại. Vui lòng thử lại.');
+      const goal = (latest?.data || goals).find(item => item.id === selection.sourceId);
+      if (!goal) throw new Error('Không tìm thấy mục tiêu đã chọn. Vui lòng tải lại.');
+      const milestones = uniqueAiTitles(selection.milestones, (goal.milestones || []).map(item => item.title));
+      if (!milestones.length) return 'Các mốc đã có trong mục tiêu; không tạo trùng.';
+      if (!await updateGoal({ id: goal.id, data: { milestones: [...(goal.milestones || []), ...milestones.map(title => ({ id: aiMilestoneId(goal.id, title), title, completed: false }))] } })) throw new Error('Không thể lưu mốc. Vui lòng thử lại.');
+      return `Đã thêm ${milestones.length} mốc vào mục tiêu.`;
+    }
+    if (selection.action === 'habit_plan') {
+      const latest = await retryHabits?.();
+      if (latest?.error) throw new Error('Không thể kiểm tra thói quen hiện tại. Vui lòng thử lại.');
+      const current = [...(latest?.data || habits)]; let saved = 0; let skipped = 0;
+      for (const habit of selection.habits || []) {
+        if (current.some(item => normalizeAiTitle(item.name) === normalizeAiTitle(habit.name))) { skipped++; continue; }
+        const id = aiRecordId(`${user?.id || 'anonymous'}|habit|${normalizeAiTitle(habit.name)}`);
+        if (!await addHab({ id, name: habit.name.trim(), icon: '🎯', color: '#6366f1', frequency: habit.frequency, completedDates: [], streak: 0 })) throw new Error('Không thể lưu một thói quen. Các mục đã lưu sẽ không bị tạo lại khi thử lại.');
+        current.push({ id, name: habit.name.trim() } as Habit); saved++;
+      }
+      return `Đã lưu ${saved} thói quen${skipped ? `; bỏ qua ${skipped} thói quen đã có` : ''}.`;
+    }
+  };
+
   if (isLoading) return <div className="p-6 flex justify-center"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div>;
 
   return (
@@ -127,6 +156,8 @@ export function SelfDevelopment() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div><h1 className="text-2xl font-bold text-gray-900 dark:text-white">🌱 Phát triển bản thân</h1></div>
       </div>
+
+      <AiActionPanel actions={['goal_plan', 'habit_plan', 'weekly_plan', 'progress_reflect']} title="AI cho phát triển bản thân" description="Chọn mục tiêu, thói quen hoặc hoạt động để AI xử lý. Mốc và thói quen chỉ được lưu sau khi bạn xác nhận." optionLabel="Chọn dữ liệu (không tự gửi)" options={[...goals.map(goal => ({ id: goal.id, label: `Mục tiêu: ${goal.title}`, value: goal.milestones?.length ? `Mốc hiện có: ${goal.milestones.map(item => `${item.title}${item.completed ? ' (đã xong)' : ''}`).join('; ')}` : goal.title, text: `${goal.title}${goal.deadline ? `; hạn ${goal.deadline}` : ''}`, actions: ['goal_plan', 'weekly_plan', 'progress_reflect'] as AiAction[] })), ...habits.map(habit => ({ id: habit.id, label: `Thói quen: ${habit.name}`, value: `${habit.name}; ${habit.completedDates?.length || 0} ngày hoàn thành; chuỗi ${getStreak(habit.completedDates || [])}.`, actions: ['habit_plan', 'weekly_plan', 'progress_reflect'] as AiAction[] })), ...activities.map(activity => ({ id: activity.id, label: `Hoạt động: ${activity.name}`, value: `${activity.name}; mục tiêu ${activity.targetPerDay} ${activity.unit}/ngày; ${activity.logs?.length || 0} lần ghi nhận.`, actions: ['habit_plan', 'weekly_plan', 'progress_reflect'] as AiAction[] }))]} onApply={applyAi} />
 
       <div className="flex gap-1 bg-gray-100 dark:bg-gray-800 p-1 rounded-xl w-fit">
         {[{ key: 'routines', label: '🔄 Thói quen & Hoạt động', c: habits.length + activities.length }, { key: 'goals', label: '🎯 Mục tiêu', c: goals.length }].map(t => (

@@ -1,16 +1,19 @@
 import { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData';
-import { Note } from '../types';
+import { Note, Task } from '../types';
 import { Plus, Search, Pin, Trash2, X, Edit2 } from 'lucide-react';
 import { formatLocalDateTime } from '../utils/date';
 import { DataFeedback } from '../components/DataFeedback';
+import { AiActionPanel, aiScope, type AiApplySelection } from '../components/AiActionPanel';
+import { aiRecordId, aiSubtaskId, normalizeAiTitle, uniqueAiTitles } from '../utils/ai-planning';
 
 const noteColors = ['#fef3c7', '#dcfce7', '#dbeafe', '#fce7f3', '#f3e8ff', '#fef9c3', '#e0f2fe', '#ffe4e6'];
 
 export function Notes() {
   const { user } = useApp();
   const { data: notes = [], isLoading, addRecord, updateRecord, deleteRecord, error, refetch, mutationError, isSaving } = useTableData<Note>('notes');
+  const { data: tasks = [], addRecord: addTask, refetch: refetchTasks } = useTableData<Task>('tasks');
   
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -42,6 +45,26 @@ export function Notes() {
     if (note) updateRecord({ id, data: { pinned: !note.pinned, updatedAt: new Date().toISOString() } });
   };
 
+  const saveAiTasks = async (selection: AiApplySelection) => {
+    if (!selection.tasks?.length) return;
+    const latest = await refetchTasks?.();
+    if (latest?.error) throw new Error('Không thể kiểm tra công việc hiện có. Vui lòng thử lại.');
+    const current = [...(latest?.data || tasks)];
+    const source = selection.sourceId || 'manual-note';
+    const sourceNote = notes.find(note => note.id === source);
+    const scope = aiScope(user?.id, source, 'note_tasks', '');
+    let saved = 0; let skipped = 0;
+    for (const task of selection.tasks) {
+      if (current.some(item => normalizeAiTitle(item.title) === normalizeAiTitle(task.title))) { skipped++; continue; }
+      const id = aiRecordId(`${scope}|${normalizeAiTitle(task.title)}`);
+      const steps = uniqueAiTitles(task.steps || []);
+      const success = await addTask({ id, title: task.title.trim(), description: sourceNote ? `Từ ghi chú: ${sourceNote.title}` : 'Gợi ý từ ghi chú', priority: task.priority || 'medium', dueDate: task.dueDate || null, category: 'Công việc', status: 'todo', completed: false, createdAt: new Date().toISOString(), subtasks: steps.map(title => ({ id: aiSubtaskId(id, title), title, completed: false, status: 'todo', priority: 'medium', ...(task.dueDate ? { dueDate: task.dueDate } : {}) })) });
+      if (!success) throw new Error('Không thể lưu một công việc. Các mục đã lưu sẽ không bị tạo lại khi thử lại.');
+      current.push({ id, title: task.title.trim() } as Task); saved++;
+    }
+    return `Đã lưu ${saved} công việc${skipped ? `; bỏ qua ${skipped} công việc đã có` : ''}.`;
+  };
+
   if (isLoading) return <div className="p-6 flex justify-center"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div>;
 
   return (
@@ -54,6 +77,8 @@ export function Notes() {
           <Plus className="w-5 h-5" /> Ghi chú mới
         </button>
       </div>
+
+      <AiActionPanel actions={['note_summary', 'note_tasks']} title="AI cho ghi chú" description="Chọn một ghi chú, xem hoặc bôi đen đoạn muốn gửi; công việc chỉ được lưu sau khi bạn xác nhận." optionLabel="Chọn ghi chú (không tự gửi)" options={notes.map(note => ({ id: note.id, label: note.title, value: note.content, text: note.content }))} textLabel="Đoạn ghi chú muốn gửi" sourceKey="manual-note" onApply={saveAiTasks} />
 
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
@@ -93,6 +118,7 @@ export function Notes() {
               <DataFeedback mutationError={mutationError} />
               <input type="text" placeholder="Tiêu đề *" required value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} className="w-full px-3 py-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white" />
               <textarea placeholder="Nội dung" value={form.content} onChange={e => setForm({ ...form, content: e.target.value })} className="w-full px-3 py-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white resize-none" rows={8} />
+              <AiActionPanel actions={['note_summary', 'note_tasks']} title="AI cho ghi chú đang viết" triggerLabel="Hỏi AI về ghi chú này" textLabel="Đoạn ghi chú muốn gửi" initialText={form.content} sourceKey={editId || form.title || 'manual-note'} onApply={saveAiTasks} />
               <div className="flex gap-2 flex-wrap">
                 {noteColors.map(c => <button key={c} type="button" onClick={() => setForm({ ...form, color: c })} className={`w-8 h-8 rounded-lg transition-all ${form.color === c ? 'ring-2 ring-offset-2 ring-gray-400 scale-110' : ''}`} style={{ backgroundColor: c }} />)}
               </div>

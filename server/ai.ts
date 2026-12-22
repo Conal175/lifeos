@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { aiThinkingOptions, DEFAULT_GEMINI_MODEL, normalizeAiModel, validateAiPreferences, type AiPreferences } from '../shared/ai-settings.js';
+import { AI_ACTION_RESPONSE_SCHEMA, aiActionInstruction, parseAiActionResponse, validateAiActionRequest, type AiActionRequest } from '../shared/ai-actions.js';
 
 export type AiRole = 'user' | 'assistant';
 export interface AiMessage { role: AiRole; content: string }
@@ -121,9 +122,9 @@ function fallbackConfig(config: ProviderConfig, env: AiEnvironment): ProviderCon
   return providerConfig({ ...env, AI_API_URL: '', AI_MODEL: FALLBACK_GEMINI_MODEL });
 }
 
-async function requestProvider(config: ProviderConfig, env: AiEnvironment, key: string, messages: AiMessage[], preferences: AiPreferences, fetcher: AiFetcher) {
+async function requestProvider(config: ProviderConfig, env: AiEnvironment, key: string, messages: AiMessage[], preferences: AiPreferences, fetcher: AiFetcher, action?: AiActionRequest) {
   const fallback = preferences.model === 'default' ? fallbackConfig(config, env) : null;
-  const init = (target: ProviderConfig): RequestInit => ({ method: 'POST', headers: providerHeaders(target, key), body: JSON.stringify(providerPayload(target, messages, preferences)) });
+  const init = (target: ProviderConfig): RequestInit => ({ method: 'POST', headers: providerHeaders(target, key), body: JSON.stringify(providerPayload(target, messages, preferences, action)) });
   try {
     const primary = await fetchProvider(fetcher, config.url, init(config), fallback ? 1 : 2);
     if (fallback && (primary.data === null && primary.response.ok || primary.response.status === 404 || TRANSIENT_PROVIDER_STATUSES.includes(primary.response.status))) return fetchProvider(fetcher, fallback.url, init(fallback), 1);
@@ -186,19 +187,19 @@ function nativeThinking(model: string, preference: AiPreferences['thinking']) {
   return undefined;
 }
 
-function providerPayload(config: ProviderConfig, messages: AiMessage[], preferences: AiPreferences) {
-  const prompt = preferencePrompt(preferences);
-  const maxTokens = outputTokens(preferences);
+function providerPayload(config: ProviderConfig, messages: AiMessage[], preferences: AiPreferences, action?: AiActionRequest) {
+  const prompt = `${preferencePrompt(preferences)}${action ? `\n\n${aiActionInstruction(action.action)}` : ''}`;
+  const maxTokens = action ? Math.max(2048, outputTokens(preferences)) : outputTokens(preferences);
   if (config.native) {
     const thinking = nativeThinking(config.model, preferences.thinking);
     return {
       systemInstruction: { parts: [{ text: prompt }] },
       contents: messages.map(message => ({ role: message.role === 'assistant' ? 'model' : 'user', parts: [{ text: message.content }] })),
-      generationConfig: { maxOutputTokens: maxTokens, ...(thinking ? { thinkingConfig: thinking } : {}) },
+      generationConfig: { maxOutputTokens: maxTokens, ...(thinking ? { thinkingConfig: thinking } : {}), ...(action ? { responseMimeType: 'application/json', responseSchema: AI_ACTION_RESPONSE_SCHEMA } : {}) },
     };
   }
   const reasoning = preferences.thinking !== 'auto' ? preferences.thinking : config.model === 'gemini-3.5-flash-lite' ? undefined : /^gemini-[34](?:[.-]|$)/.test(config.model) || config.model === 'gemini-helium' ? 'low' : undefined;
-  return { model: config.model, messages: [{ role: 'system', content: prompt }, ...messages], max_tokens: maxTokens, stream: false, ...(new URL(config.url).hostname === 'generativelanguage.googleapis.com' && reasoning ? { reasoning_effort: reasoning } : {}) };
+  return { model: config.model, messages: [{ role: 'system', content: prompt }, ...messages], max_tokens: maxTokens, stream: false, ...(action ? { response_format: { type: 'json_object' } } : {}), ...(new URL(config.url).hostname === 'generativelanguage.googleapis.com' && reasoning ? { reasoning_effort: reasoning } : {}) };
 }
 
 function providerReply(data: unknown): { text: string; failure?: ProviderFailure } {
@@ -290,7 +291,10 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
 
   const token = header(request, 'authorization').match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token) return json(401, { error: 'Bạn cần đăng nhập để sử dụng trợ lý AI.', code: 'AUTH_REQUIRED' });
-  const messages = validateMessages(request.body);
+  const actionRequested = isObject(request.body) && request.body.action !== undefined;
+  const action = actionRequested ? validateAiActionRequest(request.body) : null;
+  if (actionRequested && (!action || (isObject(request.body) && request.body.messages !== undefined))) return json(400, { error: 'Yêu cầu AI không hợp lệ hoặc thiếu dữ liệu đã chọn. Nhật ký khóa không được gửi cho AI.', code: 'AI_ACTION_INVALID' });
+  const messages = action ? [{ role: 'user' as const, content: JSON.stringify(action) }] : validateMessages(request.body);
   if (!messages) return json(400, { error: `Tin nhắn không hợp lệ. Tối đa ${MAX_MESSAGES} tin, mỗi tin ${MAX_MESSAGE_LENGTH} ký tự.`, code: 'INVALID_MESSAGES' });
   const preferences = validateAiPreferences(isObject(request.body) ? request.body.settings : undefined);
   if (!preferences) return json(400, { error: 'Cài đặt AI không hợp lệ. Hãy kiểm tra model, mức suy luận và hướng dẫn tùy chỉnh.', code: 'AI_SETTINGS_INVALID' });
@@ -327,7 +331,7 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
   let response: Response;
   let data: unknown;
   try {
-    ({ response, data } = await requestProvider(config, env, apiKey, messages, preferences, fetcher));
+    ({ response, data } = await requestProvider(config, env, apiKey, messages, preferences, fetcher, action || undefined));
   } catch (error) {
     const failure = transportFailure(error);
     return json(502, { error: failure.message, code: failure.code });
@@ -338,6 +342,11 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
   }
   const { text, failure } = providerReply(data);
   if (failure || !text) return json(502, { error: failure?.message || 'Gemini không trả về nội dung. Vui lòng thử lại.', code: failure?.code || 'AI_EMPTY_RESPONSE' });
+  if (action) {
+    const result = parseAiActionResponse(action.action, text, action.categories);
+    if (!result) return json(502, { error: 'Gemini không trả về gợi ý hợp lệ hoặc đề xuất không được phép. Vui lòng thử lại.', code: 'AI_ACTION_INVALID' });
+    return json(200, { result });
+  }
   return json(200, { reply: text.slice(0, 12000) });
 }
 

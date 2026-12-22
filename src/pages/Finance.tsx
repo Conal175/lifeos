@@ -5,6 +5,7 @@ import { Transaction, Budget } from '../types';
 import { Plus, Search, Trash2, Edit2, X, Filter } from 'lucide-react';
 import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, isWithinInterval, parseISO } from 'date-fns';
 import { DataFeedback } from '../components/DataFeedback';
+import { AiActionPanel, type AiApplySelection } from '../components/AiActionPanel';
 import { calendarDate, getLocalDateString, parseLocalDate, todayDate } from '../utils/date';
 import { isLinkedTransaction, parsePositiveAmount, summarizeTransactions } from '../utils/finance';
 
@@ -116,6 +117,12 @@ export function Finance() {
   };
 
   const activeFiltersCount = [typeFilter !== 'all', dateFilter !== 'all', selectedCategories.length > 0, selectedTags.length > 0].filter(Boolean).length;
+  const applyCategory = async (selection: AiApplySelection) => {
+    const category = selection.categories?.[0];
+    if (!category || !categories.includes(category)) throw new Error('Danh mục không có trong ngân sách hiện tại. Vui lòng chọn danh mục khác.');
+    setFormData(previous => ({ ...previous, category }));
+    return `Đã chọn danh mục “${category}” trong biểu mẫu; giao dịch chưa được lưu.`;
+  };
 
   if (isLoading) return <div className="p-6 flex justify-center"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div>;
 
@@ -132,6 +139,8 @@ export function Finance() {
           <Plus className="w-5 h-5" /> Thêm giao dịch
         </button>
       </div>
+
+      <AiActionPanel actions={['finance_explain']} title="AI giải thích thu – chi" description="Chọn dữ liệu bạn muốn gửi. AI chỉ giải thích; không tự sửa giao dịch hay thanh toán." optionLabel="Chọn phạm vi hoặc giao dịch (tối đa 20 mục)" options={[{ id: 'totals', label: 'Tổng thu/chi theo bộ lọc', value: `Tổng thu ${totalIncome} ₫; tổng chi ${totalExpense} ₫; chênh lệch ${filteredBalance} ₫; ${filteredTransactions.length} giao dịch trong 60 ngày theo bộ lọc.` }, ...filteredTransactions.slice(0, 19).map(transaction => ({ id: transaction.id, label: `${transaction.category} · ${transaction.amount.toLocaleString('vi-VN')} ₫`, value: `${transaction.type}; ${transaction.amount} ₫; ${transaction.category}; ${transaction.date}${transaction.description ? `; ${transaction.description.slice(0, 180)}` : ''}` }))]} />
 
       {/* Stats */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -234,6 +243,7 @@ export function Finance() {
               </select>
 
               <input type="text" value={formData.description} onChange={e => setFormData({ ...formData, description: e.target.value })} placeholder="Mô tả..." className="w-full px-4 py-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white" />
+              <AiActionPanel actions={['transaction_category']} title="AI gợi ý danh mục" triggerLabel="Gợi ý danh mục bằng AI" description="Chỉ nội dung bạn nhập được gửi; danh mục chỉ áp dụng vào biểu mẫu sau khi xác nhận." textLabel="Nội dung giao dịch" initialText={formData.description} categories={categories} onApply={applyCategory} applyLabel="Áp dụng danh mục" />
               <input type="text" value={formData.tags} onChange={e => setFormData({ ...formData, tags: e.target.value })} placeholder="Tags (phẩy cách nhau)..." className="w-full px-4 py-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white" />
               <input type="date" required value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} className="w-full px-4 py-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white" />
               <button type="submit" disabled={isSaving} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl font-semibold transition-colors disabled:opacity-50">{editingTransaction ? 'Cập nhật' : 'Thêm giao dịch'}</button>

@@ -4,6 +4,7 @@ import { useTableData } from '../hooks/useData';
 import { Investment } from '../types';
 import { DollarSign, TrendingUp, TrendingDown, Plus, Trash2, Edit2, X, PieChart, BarChart3 } from 'lucide-react';
 import { DataFeedback } from '../components/DataFeedback';
+import { AiActionPanel } from '../components/AiActionPanel';
 
 export function Investments() {
   const { user } = useApp();
@@ -58,6 +59,8 @@ export function Investments() {
           <Plus className="w-5 h-5" /> Thêm tài sản
         </button>
       </div>
+
+      <AiActionPanel actions={['investment_explain']} title="AI giải thích danh mục đầu tư" description="Chỉ dữ liệu bạn chọn được gửi. Không khuyến nghị mua/bán, không giao dịch và không tự cập nhật giá." optionLabel="Chọn danh mục hoặc tài sản" options={[{ id: 'portfolio', label: 'Tổng danh mục', value: `Vốn ${totalCapital} ₫; giá trị hiện tại ${totalValue} ₫; lãi/lỗ ${totalPnL} ₫; tỷ lệ ${pnlPercent.toFixed(2)}%.` }, ...investments.slice(0, 19).map(investment => ({ id: investment.id, label: investment.name, value: `${investment.type}; số lượng ${investment.quantity}; giá trung bình ${investment.avgPrice} ₫; giá hiện tại người dùng nhập ${investment.currentPrice} ₫.` }))]} />
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-gray-800 rounded-xl p-5 shadow-sm border dark:border-gray-700">

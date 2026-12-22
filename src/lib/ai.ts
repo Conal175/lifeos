@@ -1,5 +1,6 @@
 import { getSession } from './supabase';
 import { normalizeAiModel, validateAiPreferences, type AiPreferences } from '../../shared/ai-settings';
+import { normalizeAiActionResult, validateAiActionRequest, type AiActionRequest, type AiActionResult } from '../../shared/ai-actions';
 
 export interface ChatMessage { role: 'user' | 'assistant'; content: string }
 export interface AiStatus { configured: boolean; provider?: 'gemini'; model?: string }
@@ -72,4 +73,17 @@ export async function sendAiMessage(messages: ChatMessage[], preferences?: AiPre
   }, 55_000);
   if (typeof data?.reply !== 'string' || !data.reply.trim()) throw new Error('Trợ lý AI không trả về nội dung hợp lệ. Vui lòng thử lại.');
   return data.reply.trim();
+}
+
+export async function requestAiAction(request: AiActionRequest, preferences?: AiPreferences): Promise<AiActionResult> {
+  const action = validateAiActionRequest(request);
+  if (!action) throw new Error('Vui lòng chọn dữ liệu hoặc nhập nội dung hợp lệ. Nhật ký khóa không được gửi cho AI.');
+  const session = await getSession();
+  if (!session?.access_token) throw new Error('Bạn cần đăng nhập để sử dụng trợ lý AI.');
+  const settings = preferences === undefined ? undefined : validateAiPreferences(preferences);
+  if (preferences !== undefined && !settings) throw new Error('Cài đặt AI không hợp lệ. Vui lòng kiểm tra model và hướng dẫn tùy chỉnh.');
+  const data = await requestApi({ method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${session.access_token}` }, body: JSON.stringify({ ...action, ...(settings ? { settings } : {}) }) }, 55_000);
+  const result = normalizeAiActionResult(action.action, data?.result, action.categories);
+  if (!result) throw new Error('Trợ lý AI không trả về gợi ý hợp lệ. Vui lòng thử lại.');
+  return result;
 }

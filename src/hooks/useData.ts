@@ -26,7 +26,7 @@ export function useTableData<T>(tableName: string, dateColumn?: string, daysLimi
   const addMutation = useMutation({
     mutationFn: (newData: Record<string, unknown>) => {
       if (!user?.id) throw new Error('Bạn cần đăng nhập trước khi lưu dữ liệu.');
-      return insertData(tableName, { ...newData, userId: user.id, id: newData.id || generateId() });
+      return insertData(tableName, { ...newData, userId: user.id, id: newData.id || generateId() }, typeof newData.id === 'string');
     },
     onSuccess: invalidate,
   });

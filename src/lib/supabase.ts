@@ -187,11 +187,18 @@ export async function fetchUserData<T>(tableName: string, userId: string, dateCo
   return (data || []).map((item: any) => fromDbFormat(tableName, item)) as T[];
 }
 
-export async function insertData(tableName: string, data: any) {
+export async function insertData(tableName: string, data: any, idempotent = false) {
   if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
   const dbData = toDbFormat(tableName, data);
   const { data: saved, error } = await supabase.from(tableName).insert(dbData).select('id').maybeSingle();
-  if (error) throw error;
+  if (error) {
+    if (idempotent && data.id && error.code === '23505') {
+      const { data: existing, error: lookupError } = await supabase.from(tableName).select('id').eq('id', data.id).maybeSingle();
+      if (lookupError) throw lookupError;
+      if (existing?.id === data.id) return;
+    }
+    throw error;
+  }
   if (!saved) throw new Error('Không thể xác nhận dữ liệu đã được lưu. Vui lòng thử lại.');
 }
 

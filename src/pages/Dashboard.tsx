@@ -11,6 +11,7 @@ import { getLocalDateString, getDaysAgo, isDateOverdue, parseToLocalDateString, 
 import { getBudgetSpent, summarizeTransactions } from '../utils/finance';
 import { DataFeedback } from '../components/DataFeedback';
 import { getEventOccurrence } from '../utils/calendar';
+import { AiActionPanel } from '../components/AiActionPanel';
 
 const avatars = ['👤', '👨', '👩', '🧑', '👨‍💼', '👩‍💼'];
 const categoryColors = ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f97316', '#eab308'];
@@ -93,6 +94,8 @@ export function Dashboard() {
         <div className="min-w-0 flex-1"><p className="font-semibold text-slate-900 dark:text-white">Cần một góc nhìn mới? Hỏi trợ lý AI.</p><p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Lập kế hoạch, sắp xếp công việc và tìm ý tưởng mới.</p></div>
         <ChevronRight className="h-5 w-5 shrink-0 text-indigo-500 transition group-hover:translate-x-1" />
       </Link>
+
+      <AiActionPanel actions={['dashboard_summary']} title="Tóm tắt hôm nay" triggerLabel="Tóm tắt hôm nay bằng AI" description="Chọn phạm vi dữ liệu muốn gửi. Không tự gửi nhật ký, dữ liệu khóa hoặc các phạm vi chưa chọn." optionLabel="Chọn phạm vi dữ liệu" options={[{ id: 'today-tasks', label: 'Công việc hôm nay', value: `${todayTasks} việc; ${completedToday} hoàn thành. ${tasks.filter(task => task.dueDate?.split('T')[0] === getLocalDateString()).map(task => task.title).slice(0, 10).join('; ')}` }, { id: 'today-events', label: 'Sự kiện hôm nay', value: `${todayEvents.length} sự kiện. ${todayEvents.map(event => event.title).slice(0, 10).join('; ')}` }, { id: 'overdue-tasks', label: 'Công việc quá hạn', value: `${overdueTasks.length} công việc quá hạn. ${overdueTasks.map(task => task.title).slice(0, 10).join('; ')}` }, { id: 'finance', label: 'Thu/chi 60 ngày', value: `Thu ${totalIncome} ₫; chi ${totalExpense} ₫; chênh lệch ${balance} ₫.` }, { id: 'budgets', label: 'Ngân sách', value: budgetsWithCalculatedSpent.slice(0, 10).map(budget => `${budget.name}: ${budget.spent}/${budget.limit} ₫`).join('; ') || 'Không có ngân sách.' }, { id: 'debts', label: 'Khoản nợ quá hạn', value: `${debts.filter(debt => !debt.completed && isDateOverdue(debt.dueDate)).length} khoản nợ quá hạn.` }]} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="lifeos-panel p-4 sm:p-5">

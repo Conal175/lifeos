@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { checkAiModel, getAiStatus, sendAiMessage } from './ai';
+import { checkAiModel, getAiStatus, requestAiAction, sendAiMessage } from './ai';
 import { DEFAULT_AI_PREFERENCES } from '../../shared/ai-settings';
 import { getSession } from './supabase';
 
@@ -83,6 +83,23 @@ describe('AI client', () => {
     vi.mocked(getSession).mockResolvedValue({ access_token: 'session-token' } as any);
     vi.mocked(fetch).mockResolvedValueOnce(response(null));
     await expect(sendAiMessage([{ role: 'user', content: 'Xin chào' }])).rejects.toThrow('Trợ lý AI không trả về nội dung hợp lệ');
+  });
+
+  it('sends only validated action data and returns a structured preview', async () => {
+    vi.mocked(getSession).mockResolvedValue({ access_token: 'session-token' } as any);
+    vi.mocked(fetch).mockResolvedValue(response({ result: { summary: 'Tóm tắt', tasks: [{ title: 'Việc' }] } }));
+    const result = await requestAiAction({ action: 'note_tasks', text: 'Đoạn đã chọn', data: [{ label: 'Mục', value: 'Đã chọn' }] }, DEFAULT_AI_PREFERENCES);
+    expect(result).toEqual({ summary: 'Tóm tắt', tasks: [{ title: 'Việc' }] });
+    const payload = JSON.parse(vi.mocked(fetch).mock.calls[0][1]?.body as string);
+    expect(payload).toEqual({ action: 'note_tasks', text: 'Đoạn đã chọn', data: [{ label: 'Mục', value: 'Đã chọn' }], settings: DEFAULT_AI_PREFERENCES });
+  });
+
+  it('rejects locked journal and malformed action output without exposing data', async () => {
+    vi.mocked(getSession).mockResolvedValue({ access_token: 'session-token' } as any);
+    await expect(requestAiAction({ action: 'journal_reflect', text: 'bí mật', locked: true })).rejects.toThrow('Nhật ký khóa');
+    expect(fetch).not.toHaveBeenCalled();
+    vi.mocked(fetch).mockResolvedValue(response({ result: { tasks: 'invalid' } }));
+    await expect(requestAiAction({ action: 'note_tasks', text: 'x' })).rejects.toThrow('gợi ý hợp lệ');
   });
 
   it('waits up to 55 seconds for chat including the response body', async () => {

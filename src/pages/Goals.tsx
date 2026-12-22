@@ -10,6 +10,7 @@ import { applySavingsMovement, deleteSavingsGoalRecord } from '../lib/supabase';
 import { generateId } from '../utils/storage';
 import { parsePositiveAmount } from '../utils/finance';
 import { DataFeedback } from '../components/DataFeedback';
+import { AiActionPanel } from '../components/AiActionPanel';
 
 const goalColors = ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#10b981'];
 
@@ -101,6 +102,8 @@ export function Goals() {
         <div><h1 className="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2"><PiggyBank className="w-7 h-7 text-indigo-600" /> Quỹ tiết kiệm</h1></div>
         <button onClick={() => { resetForm(); setShowSavingsModal(true); }} className="flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white px-5 py-2.5 rounded-xl font-medium"><Plus className="w-5 h-5" /> Tạo quỹ mới</button>
       </div>
+
+      <AiActionPanel actions={['finance_scenario']} title="AI cho quỹ tiết kiệm" description="Chọn quỹ và nhập số tiền mỗi tháng. Ứng dụng tính kịch bản; AI chỉ giải thích và không tự nạp/rút tiền." optionLabel="Chọn quỹ tiết kiệm" options={savingsGoals.map(goal => ({ id: goal.id, label: goal.name, value: `Mục tiêu ${goal.target} ₫; hiện có ${goal.current} ₫; còn ${Math.max(0, goal.target - goal.current)} ₫; hạn ${goal.deadline || 'chưa có'}.`, scenario: { kind: 'savings' as const, remaining: Math.max(0, goal.target - goal.current), monthly: 0, deadline: goal.deadline || undefined } }))} scenarioKind="savings" />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {savingsGoals.map(goal => {
