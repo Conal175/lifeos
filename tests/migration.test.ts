@@ -12,6 +12,7 @@ const backupMigration = readFileSync(resolve('supabase/migrations/20261221010000
 const eventLinkMigration = readFileSync(resolve('supabase/migrations/20261221020000_phase3_ai_event_links.sql'), 'utf8');
 const googleCalendarMigration = readFileSync(resolve('supabase/migrations/20261221030000_phase4_google_calendar.sql'), 'utf8');
 const googleCalendarEditMigration = readFileSync(resolve('supabase/migrations/20261221040000_phase5_google_calendar_edit.sql'), 'utf8');
+const googleCalendarFullMigration = readFileSync(resolve('supabase/migrations/20261221050000_phase6_google_calendar_full_sync.sql'), 'utf8');
 let db: PGlite;
 
 async function scalar(sql: string, params: unknown[] = []) {
@@ -53,6 +54,9 @@ beforeAll(async () => {
   await db.exec(googleCalendarMigration);
   await db.exec(googleCalendarEditMigration);
   await db.exec(googleCalendarEditMigration);
+  await db.exec('ALTER TABLE public.events DROP COLUMN location, DROP COLUMN attendees, DROP COLUMN reminders, DROP COLUMN transparency, DROP COLUMN visibility, DROP COLUMN guests_can_invite_others, DROP COLUMN guests_can_modify, DROP COLUMN guests_can_see_other_guests, DROP COLUMN attachments, DROP COLUMN google_origin, DROP COLUMN google_calendar_name, DROP COLUMN google_access_role, DROP COLUMN google_recurring_event_id, DROP COLUMN google_recurrence, DROP COLUMN google_original_start, DROP COLUMN google_event_type, DROP COLUMN google_color_id, DROP COLUMN google_conference_link, DROP COLUMN google_data, DROP COLUMN google_status, DROP COLUMN google_generated; ALTER TABLE public.google_calendar_connections DROP COLUMN IF EXISTS calendars;');
+  await db.exec(googleCalendarFullMigration);
+  await db.exec(googleCalendarFullMigration);
   await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
 });
 
@@ -95,6 +99,17 @@ describe('phase 4 Google Calendar migration', () => {
     await expect(db.query("UPDATE public.events SET google_calendar_id='other' WHERE id='editable'")).rejects.toThrow('nguồn');
     await expect(db.query(`INSERT INTO public.events(id,user_id,title,date,google_etag) VALUES ('invalid',$1,'Local','2026-12-21','v1')`, [user])).rejects.toThrow('mã nguồn');
     await db.query("DELETE FROM public.events WHERE id='editable'");
+  });
+});
+
+describe('phase 6 full Google Calendar sync migration', () => {
+  it('stores calendar selections and rich event fields while preserving native provenance on disconnect', async () => {
+    expect(await scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='events' AND column_name IN ('location','attendees','reminders','google_origin','google_recurrence','google_conference_link','google_status','google_generated')")).toBe(8);
+    expect(await scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='google_calendar_connections' AND column_name='calendars'")).toBe(1);
+    await db.query(`INSERT INTO public.events(id,user_id,title,date) VALUES ('lifeos-google',$1,'Tự tạo','2026-12-21')`, [user]);
+    await db.query("UPDATE public.events SET google_calendar_id='secondary',google_event_id='event-2',google_read_only=true,google_origin='lifeos',location='Hà Nội',attendees='[{\"email\":\"guest@example.test\"}]'::jsonb WHERE id='lifeos-google'");
+    const backup = await scalar('SELECT public.lifeos_export_backup()'); const data = typeof backup === 'string' ? JSON.parse(backup) : backup; const row = data.data.events.find((item: any) => item.id === 'lifeos-google'); expect(row).toMatchObject({ title: 'Tự tạo', location: 'Hà Nội' }); expect(row).not.toHaveProperty('google_event_id'); expect(row).not.toHaveProperty('google_origin');
+    await db.query("UPDATE public.events SET google_event_id=NULL,google_calendar_id=NULL,google_origin=NULL,google_read_only=false WHERE id='lifeos-google'"); expect(await scalar("SELECT title FROM public.events WHERE id='lifeos-google'")).toBe('Tự tạo'); await db.query("DELETE FROM public.events WHERE id='lifeos-google'");
   });
 });
 

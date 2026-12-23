@@ -151,6 +151,27 @@ export interface Event {
   googleHtmlLink?: string | null;
   googleReadOnly?: boolean;
   googleEtag?: string | null;
+  googleOrigin?: 'imported' | 'lifeos' | null;
+  googleCalendarName?: string | null;
+  googleAccessRole?: string | null;
+  googleRecurringEventId?: string | null;
+  googleRecurrence?: string[] | null;
+  googleOriginalStart?: string | null;
+  googleEventType?: string | null;
+  googleColorId?: string | null;
+  googleConferenceLink?: string | null;
+  googleData?: Record<string, unknown> | null;
+  googleStatus?: string | null;
+  googleGenerated?: boolean;
+  location?: string | null;
+  attendees?: import('../../shared/google-calendar').GoogleCalendarAttendee[];
+  reminders?: import('../../shared/google-calendar').GoogleCalendarReminders | null;
+  transparency?: 'opaque' | 'transparent' | null;
+  visibility?: 'default' | 'public' | 'private' | 'confidential' | null;
+  guestsCanInviteOthers?: boolean | null;
+  guestsCanModify?: boolean | null;
+  guestsCanSeeOtherGuests?: boolean | null;
+  attachments?: import('../../shared/google-calendar').GoogleCalendarAttachment[];
 }
 
 export interface Goal {

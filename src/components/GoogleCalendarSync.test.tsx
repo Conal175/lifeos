@@ -14,7 +14,7 @@ describe('Google Calendar account connection', () => {
     vi.mocked(getGoogleCalendarStatus).mockResolvedValue({ configured: true, connected: false });
     render(<GoogleCalendarSync userId="user-1" />);
     expect(await screen.findByRole('button', { name: 'Kết nối Google Calendar' })).toBeTruthy();
-    expect(screen.getByText(/Mỗi tài khoản Life OS kết nối Google riêng/)).toBeTruthy(); expect(screen.getByText(/có thể sửa sự kiện đã đồng bộ, không tự tạo hoặc xóa/)).toBeTruthy();
+    expect(screen.getByText(/Mỗi tài khoản Life OS kết nối Google riêng/)).toBeTruthy(); expect(screen.getByText(/Tạo, sửa và xóa từ web được gửi trực tiếp lên Google/)).toBeTruthy();
     expect(connectGoogleCalendar).not.toHaveBeenCalled();
   });
 
@@ -53,6 +53,6 @@ describe('Google Calendar account connection', () => {
   it('allows retrying a failed status check and surfaces sync errors without hiding the account', async () => {
     vi.mocked(getGoogleCalendarStatus).mockRejectedValueOnce(new Error('Mạng tạm thời')).mockResolvedValue({ configured: true, connected: true, canEdit: true, googleEmail: 'lan@example.test' }); vi.mocked(syncGoogleCalendar).mockRejectedValue(new Error('Google yêu cầu kết nối lại'));
     render(<GoogleCalendarSync userId="user-1" />); expect(await screen.findByText('Mạng tạm thời')).toBeTruthy(); fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
-    expect(await screen.findByText('Google yêu cầu kết nối lại')).toBeTruthy(); expect(screen.getByText('lan@example.test')).toBeTruthy(); expect(screen.getByRole('button', { name: 'Kết nối lại Google' })).toBeTruthy();
+    expect(await screen.findByText('Google yêu cầu kết nối lại')).toBeTruthy(); expect(screen.getByText('lan@example.test')).toBeTruthy(); expect(screen.getByRole('button', { name: 'Cấp quyền quản lý lịch' })).toBeTruthy();
   });
 });

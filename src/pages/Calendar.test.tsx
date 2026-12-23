@@ -4,16 +4,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CalendarPage } from './Calendar';
 import { format } from 'date-fns';
 import { todayDate } from '../utils/date';
-import { GoogleCalendarRequestError, updateGoogleCalendarEvent } from '../lib/google-calendar';
+import { GoogleCalendarRequestError, deleteGoogleCalendarEvent, updateGoogleCalendarEvent } from '../lib/google-calendar';
 import type { GoogleCalendarStatus } from '../../shared/google-calendar';
 
 const addRecord = vi.fn(); const updateRecord = vi.fn(); const deleteRecord = vi.fn(); const refetchEvents = vi.fn(); const refetchTasks = vi.fn(); let eventRows: any[] = []; let currentUserId = 'user-1'; let googleStatus: GoogleCalendarStatus | null = { configured: true, connected: true, canEdit: true };
 vi.mock('../context/AppContext', () => ({ useApp: () => ({ user: { id: currentUserId } }) }));
 vi.mock('../hooks/useData', () => ({ useTableData: (table: string) => ({ data: table === 'events' ? eventRows : [], isLoading: false, addRecord, updateRecord, deleteRecord, error: null, mutationError: null, isSaving: false, refetch: table === 'events' ? refetchEvents : refetchTasks }) }));
 vi.mock('../components/GoogleCalendarSync', () => ({ GoogleCalendarSync: ({ onStatusChange }: { onStatusChange?: (status: GoogleCalendarStatus | null) => void }) => { useEffect(() => { onStatusChange?.(googleStatus); }, [onStatusChange]); return null; } }));
-vi.mock('../lib/google-calendar', async importOriginal => ({ ...await importOriginal<object>(), updateGoogleCalendarEvent: vi.fn() }));
+vi.mock('../lib/google-calendar', async importOriginal => ({ ...await importOriginal<object>(), updateGoogleCalendarEvent: vi.fn(), deleteGoogleCalendarEvent: vi.fn() }));
 
-afterEach(() => { cleanup(); addRecord.mockReset(); updateRecord.mockReset(); deleteRecord.mockReset(); refetchEvents.mockReset(); refetchTasks.mockReset(); vi.mocked(updateGoogleCalendarEvent).mockReset(); eventRows = []; currentUserId = 'user-1'; googleStatus = { configured: true, connected: true, canEdit: true }; delete (window as any).matchMedia; });
+afterEach(() => { cleanup(); addRecord.mockReset(); updateRecord.mockReset(); deleteRecord.mockReset(); refetchEvents.mockReset(); refetchTasks.mockReset(); vi.mocked(updateGoogleCalendarEvent).mockReset(); vi.mocked(deleteGoogleCalendarEvent).mockReset(); eventRows = []; currentUserId = 'user-1'; googleStatus = { configured: true, connected: true, canEdit: true }; delete (window as any).matchMedia; });
 
 describe('Calendar form', () => {
   it('always exposes a Google connection shortcut beside the Calendar title', () => {
@@ -70,6 +70,13 @@ describe('Calendar form', () => {
     const view = render(<CalendarPage />); fireEvent.click(screen.getByRole('button', { name: 'Ngày' })); fireEvent.click(screen.getAllByText('Họp Google')[0]); expect(screen.getByText(/Kết nối hiện tại chỉ có quyền đọc/)).toBeTruthy(); expect(screen.getByRole('button', { name: 'Cấp quyền sửa' })).toBeTruthy(); expect(screen.queryByRole('button', { name: 'Sửa sự kiện' })).toBeNull(); fireEvent.click(screen.getByRole('button', { name: 'Đóng sự kiện Google' })); view.unmount();
     googleStatus = { configured: true, connected: true, canEdit: true }; vi.mocked(updateGoogleCalendarEvent).mockRejectedValue(new GoogleCalendarRequestError('Sự kiện đã thay đổi trên Google.', 'GOOGLE_CALENDAR_EVENT_CONFLICT', 409));
     render(<CalendarPage />); fireEvent.click(screen.getByRole('button', { name: 'Ngày' })); fireEvent.click(screen.getAllByText('Họp Google')[0]); fireEvent.click(screen.getByRole('button', { name: 'Sửa sự kiện' })); fireEvent.change(screen.getByLabelText('Tiêu đề sự kiện'), { target: { value: 'Thử' } }); fireEvent.click(screen.getByRole('button', { name: 'Cập nhật' })); expect(await screen.findByText('Sự kiện đã thay đổi trên Google.')).toBeTruthy(); expect(screen.getByRole('dialog', { name: 'Sửa sự kiện Google Calendar' })).toBeTruthy(); expect(refetchEvents).toHaveBeenCalledOnce();
+  });
+
+  it('creates in a selected writable calendar and confirms Google deletion', async () => {
+    googleStatus = { configured: true, connected: true, canEdit: true, canManage: true, calendarId: 'primary', calendars: [{ id: 'primary', summary: 'Lịch chính', primary: true, canEdit: true }, { id: 'team', summary: 'Nhóm', canEdit: true }] }; addRecord.mockResolvedValue(true); vi.mocked(deleteGoogleCalendarEvent).mockResolvedValue({ configured: true, connected: true, deleted: true });
+    const day = format(todayDate(), 'yyyy-MM-dd'); eventRows = [{ id: 'google', title: 'Họp nhóm', startDate: `${day}T10:00`, endDate: `${day}T11:00`, color: '#4285f4', googleEventId: 'g1', googleCalendarId: 'team', googleCalendarName: 'Nhóm', googleEtag: 'v1' }];
+    render(<CalendarPage />); fireEvent.click(screen.getByRole('button', { name: 'Ngày' })); fireEvent.click(screen.getByRole('button', { name: 'Sự kiện' })); expect((screen.getByLabelText('Lưu vào') as HTMLSelectElement).value).toBe('primary'); fireEvent.change(screen.getByLabelText('Lưu vào'), { target: { value: 'team' } }); fireEvent.change(screen.getByLabelText('Tiêu đề sự kiện'), { target: { value: 'Mới' } }); fireEvent.click(screen.getByRole('button', { name: 'Lưu sự kiện' })); await waitFor(() => expect(addRecord).toHaveBeenCalledWith(expect.objectContaining({ title: 'Mới', googleCalendarId: 'team' })));
+    fireEvent.click(screen.getAllByText('Họp nhóm')[0]); fireEvent.click(screen.getByRole('button', { name: 'Xóa sự kiện' })); expect(deleteGoogleCalendarEvent).not.toHaveBeenCalled(); fireEvent.click(screen.getByRole('button', { name: 'Xác nhận xóa' })); await waitFor(() => expect(deleteGoogleCalendarEvent).toHaveBeenCalledWith({ eventId: 'g1', calendarId: 'team', etag: 'v1' }));
   });
 
   it('keeps the event and modal open when the network save fails', async () => {

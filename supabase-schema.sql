@@ -195,6 +195,27 @@ CREATE TABLE IF NOT EXISTS events (
   google_html_link TEXT,
   google_read_only BOOLEAN NOT NULL DEFAULT false,
   google_etag TEXT,
+  location TEXT,
+  attendees JSONB NOT NULL DEFAULT '[]'::jsonb,
+  reminders JSONB,
+  transparency TEXT,
+  visibility TEXT,
+  guests_can_invite_others BOOLEAN,
+  guests_can_modify BOOLEAN,
+  guests_can_see_other_guests BOOLEAN,
+  attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
+  google_origin TEXT,
+  google_calendar_name TEXT,
+  google_access_role TEXT,
+  google_recurring_event_id TEXT,
+  google_recurrence JSONB,
+  google_original_start TEXT,
+  google_event_type TEXT,
+  google_color_id TEXT,
+  google_conference_link TEXT,
+  google_data JSONB,
+  google_status TEXT,
+  google_generated BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -214,9 +235,11 @@ BEGIN
     RAISE EXCEPTION 'Sự kiện Google thiếu thông tin lịch hoặc dấu nguồn.';
   END IF;
   IF NEW.google_event_id IS NULL AND (NEW.google_read_only IS TRUE OR NULLIF(NEW.google_etag, '') IS NOT NULL) THEN RAISE EXCEPTION 'Sự kiện Google thiếu mã nguồn.'; END IF;
+  IF NEW.google_event_id IS NULL THEN NEW.google_calendar_id := NULL; NEW.google_origin := NULL; NEW.google_calendar_name := NULL; NEW.google_access_role := NULL; NEW.google_recurring_event_id := NULL; NEW.google_recurrence := NULL; NEW.google_original_start := NULL; NEW.google_event_type := NULL; NEW.google_color_id := NULL; NEW.google_conference_link := NULL; NEW.google_status := NULL; NEW.google_generated := false; NEW.google_data := NULL; END IF;
   IF TG_OP = 'UPDATE' THEN
-    IF OLD.google_event_id IS NULL AND NEW.google_event_id IS NOT NULL THEN RAISE EXCEPTION 'Không thể ghi đè sự kiện Life OS bằng sự kiện Google.'; END IF;
-    IF OLD.google_event_id IS NOT NULL AND (NEW.google_event_id IS DISTINCT FROM OLD.google_event_id OR NEW.google_calendar_id IS DISTINCT FROM OLD.google_calendar_id OR NEW.google_read_only IS DISTINCT FROM true OR NEW.user_id IS DISTINCT FROM OLD.user_id) THEN RAISE EXCEPTION 'Không thể thay đổi nguồn của sự kiện Google.'; END IF;
+    IF OLD.google_event_id IS NULL AND NEW.google_event_id IS NOT NULL AND NEW.google_origin IS DISTINCT FROM 'lifeos' THEN RAISE EXCEPTION 'Không thể ghi đè sự kiện Life OS bằng sự kiện Google.'; END IF;
+    IF OLD.google_event_id IS NOT NULL AND NEW.google_event_id IS NULL AND OLD.google_origin IS DISTINCT FROM 'lifeos' THEN RAISE EXCEPTION 'Không thể thay đổi nguồn của sự kiện Google.'; END IF;
+    IF OLD.google_event_id IS NOT NULL AND NEW.google_event_id IS NOT NULL AND (NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.google_calendar_id IS DISTINCT FROM OLD.google_calendar_id OR NEW.google_event_id IS DISTINCT FROM OLD.google_event_id OR NEW.google_origin IS DISTINCT FROM OLD.google_origin AND OLD.google_origin IS NOT NULL) THEN RAISE EXCEPTION 'Không thể thay đổi nguồn của sự kiện Google.'; END IF;
   END IF;
   RETURN NEW;
 END $$;
@@ -229,6 +252,7 @@ CREATE TABLE IF NOT EXISTS google_calendar_connections (
   calendar_name TEXT,
   time_zone TEXT,
   granted_scopes TEXT,
+  calendars JSONB NOT NULL DEFAULT '[]'::jsonb,
   access_token_cipher TEXT NOT NULL,
   refresh_token_cipher TEXT NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,
