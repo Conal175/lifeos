@@ -7,7 +7,11 @@ DECLARE result jsonb; BEGIN
   IF p_table NOT IN ('transactions','budgets','debts','investments','savings_goals','tasks','events','goals','habits','notes','journal','notifications','activities','savings_movements','debt_payments') THEN
     RAISE EXCEPTION 'Bảng sao lưu không hợp lệ.';
   END IF;
-  EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(t) - ''user_id'' ORDER BY t.id), ''[]''::jsonb) FROM public.%I t WHERE t.user_id = $1', p_table) INTO result USING p_user_id;
+  IF p_table = 'events' THEN
+    EXECUTE 'SELECT coalesce(jsonb_agg(to_jsonb(t) - ''user_id'' - ''google_calendar_id'' - ''google_event_id'' - ''google_html_link'' - ''google_read_only'' ORDER BY t.id), ''[]''::jsonb) FROM public.events t WHERE t.user_id = $1 AND NULLIF(to_jsonb(t)->>''google_event_id'', '''') IS NULL' INTO result USING p_user_id;
+  ELSE
+    EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(t) - ''user_id'' ORDER BY t.id), ''[]''::jsonb) FROM public.%I t WHERE t.user_id = $1', p_table) INTO result USING p_user_id;
+  END IF;
   RETURN result;
 END $$;
 REVOKE ALL ON FUNCTION public.lifeos_backup_table(TEXT, UUID) FROM PUBLIC, anon, authenticated;
@@ -16,7 +20,7 @@ CREATE OR REPLACE FUNCTION public.lifeos_export_backup()
 RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE uid uuid := auth.uid(); profile jsonb; BEGIN
   IF uid IS NULL THEN RAISE EXCEPTION 'Bạn cần đăng nhập.' USING ERRCODE = '42501'; END IF;
-  SELECT jsonb_build_object('full_name', p.full_name, 'avatar', p.avatar, 'notifications', p.notifications, 'settings', p.settings) INTO profile FROM public.profiles p WHERE p.id = uid;
+  SELECT jsonb_build_object('full_name', p.full_name, 'avatar', p.avatar, 'notifications', p.notifications, 'settings', (coalesce(p.settings, '{}'::jsonb) - 'aiDataAccess' - 'aiWriteAccess')) INTO profile FROM public.profiles p WHERE p.id = uid;
   RETURN jsonb_build_object(
     'app', 'lifeos', 'version', 1,
     'exportedAt', to_char(statement_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
@@ -71,11 +75,13 @@ BEGIN
     skipped := jsonb_set(skipped, ARRAY[table_name], '0'::jsonb);
     FOR row_data IN SELECT value FROM jsonb_array_elements(rows) LOOP
       IF jsonb_typeof(row_data) IS DISTINCT FROM 'object' THEN RAISE EXCEPTION 'Bản ghi trong bảng % không hợp lệ.', table_name; END IF;
+      IF table_name = 'events' AND (NULLIF(row_data->>'google_event_id', '') IS NOT NULL OR NULLIF(row_data->>'googleEventId', '') IS NOT NULL OR NULLIF(row_data->>'google_calendar_id', '') IS NOT NULL OR NULLIF(row_data->>'googleCalendarId', '') IS NOT NULL OR row_data->>'google_read_only' = 'true' OR row_data->>'googleReadOnly' = 'true') THEN CONTINUE; END IF;
       row_id := nullif(trim(coalesce(row_data->>'id', '')), '');
       IF row_id IS NULL OR length(row_id) > 200 THEN RAISE EXCEPTION 'Thiếu ID hoặc ID không hợp lệ trong bảng %.', table_name; END IF;
       IF row_id = ANY(seen) THEN RAISE EXCEPTION 'Bản sao lưu có ID trùng trong bảng %.', table_name; END IF;
       seen := array_append(seen, row_id);
       row_data := (row_data - 'user_id' - 'userId') || jsonb_build_object('id', row_id, 'user_id', uid::text);
+      IF table_name = 'events' THEN row_data := row_data - 'google_calendar_id' - 'google_event_id' - 'google_html_link' - 'google_read_only' - 'googleCalendarId' - 'googleEventId' - 'googleHtmlLink' - 'googleReadOnly'; END IF;
 
       IF table_name = 'savings_goals' AND row_data ? 'current' AND (row_data->>'current')::numeric < 0 THEN RAISE EXCEPTION 'Số dư quỹ không thể âm.'; END IF;
       IF table_name = 'debts' THEN

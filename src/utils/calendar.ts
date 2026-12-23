@@ -13,11 +13,12 @@ export function eventTime(value: string | undefined, fallback: string): string {
   return hasOffset(value) ? getLocalTimeString(new Date(value)).slice(0, 5) : value.split('T')[1].slice(0, 5);
 }
 
-export function getEventOccurrence(event: Pick<Event, 'startDate' | 'endDate' | 'recurring'>, target: string | Date): { start: string; end: string } | null {
+export function getEventOccurrence(event: Pick<Event, 'startDate' | 'endDate' | 'recurring' | 'googleEventId'>, target: string | Date): { start: string; end: string } | null {
   const targetDate = typeof target === 'string' ? eventDate(target) : calendarDate(target);
   if (!event.startDate) return null;
   const startDate = eventDate(event.startDate);
   const endDate = event.endDate ? eventDate(event.endDate) : startDate;
+  if (event.googleEventId && event.startDate.includes('T') && event.endDate?.includes('T') && eventTime(event.endDate, '') === '00:00' && endDate > startDate && targetDate === endDate) return null;
   const duration = Math.max(0, differenceInCalendarDays(parseLocalDate(endDate), parseLocalDate(startDate)));
   if (targetDate >= startDate && targetDate <= endDate) return { start: startDate, end: endDate };
   if (!event.recurring || targetDate <= startDate) return null;
@@ -40,10 +41,11 @@ export function getEventOccurrence(event: Pick<Event, 'startDate' | 'endDate' | 
   return null;
 }
 
-export function eventDayMinutes(event: Pick<Event, 'startDate' | 'endDate' | 'recurring'>, target: string | Date) {
+export function eventDayMinutes(event: Pick<Event, 'startDate' | 'endDate' | 'recurring' | 'googleEventId'>, target: string | Date) {
   const day = typeof target === 'string' ? eventDate(target) : calendarDate(target);
   const occurrence = getEventOccurrence(event, day);
   if (!occurrence) return null;
+  if (event.googleEventId && !event.startDate.includes('T')) return { start: 0, end: 1440 };
   const startPart = eventTime(event.startDate, '08:00');
   const endPart = event.endDate?.includes('T') ? eventTime(event.endDate, '') : '';
   const toMinutes = (time: string) => { const [hour, minute] = time.split(':').map(Number); return hour * 60 + (minute || 0); };
@@ -52,7 +54,8 @@ export function eventDayMinutes(event: Pick<Event, 'startDate' | 'endDate' | 're
   return { start, end: Math.max(start, end) };
 }
 
-export function eventTimeRange(event: Pick<Event, 'startDate' | 'endDate' | 'recurring'>, target: string | Date): string {
+export function eventTimeRange(event: Pick<Event, 'startDate' | 'endDate' | 'recurring' | 'googleEventId'>, target: string | Date): string {
+  if (event.googleEventId && !event.startDate.includes('T')) return 'Cả ngày';
   const minutes = eventDayMinutes(event, target);
   if (!minutes) return '';
   const clock = (value: number) => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;

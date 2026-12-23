@@ -117,7 +117,7 @@ function normalizeProfile(value: unknown): BackupProfile | undefined {
     if (settings.currency !== undefined && settings.currency !== null) { if (typeof settings.currency !== 'string' || settings.currency.length > 10) fail('Tiền tệ không hợp lệ.'); profile.settings.currency = settings.currency; }
     if (settings.fiscalYearStart !== undefined && settings.fiscalYearStart !== null) { if (!Number.isInteger(settings.fiscalYearStart) || Number(settings.fiscalYearStart) < 1 || Number(settings.fiscalYearStart) > 12) fail('Tháng bắt đầu năm tài chính không hợp lệ.'); profile.settings.fiscalYearStart = Number(settings.fiscalYearStart); }
     if (settings.ai !== undefined && settings.ai !== null) { const ai = validateAiPreferences(settings.ai); if (!ai) fail('Cài đặt AI trong bản sao lưu không hợp lệ.'); profile.settings.ai = ai; }
-    // aiDataAccess is intentionally not restored: consent must be granted again in the current account.
+    // aiDataAccess and aiWriteAccess are intentionally not restored: consent must be granted again in the current account.
     if (Object.keys(profile.settings).length === 0) delete profile.settings;
   }
   return Object.keys(profile).length ? profile : undefined;
@@ -247,7 +247,9 @@ export function parseBackup(text: string): ParsedBackup {
   for (const table of BACKUP_TABLES) {
     if (data[table] === undefined) continue;
     if (!Array.isArray(data[table])) return fail(`${BACKUP_LABELS[table]} phải là danh sách.`);
-    const rows = data[table] as unknown[];
+    const rawRows = data[table] as unknown[];
+    const rows = table === 'events' ? rawRows.filter(row => !isObject(row) || !(row.google_event_id || row.googleEventId || row.google_calendar_id || row.googleCalendarId || row.google_read_only === true || row.googleReadOnly === true)) : rawRows;
+    if (rows.length !== rawRows.length) warnings.push(`Đã bỏ qua ${rawRows.length - rows.length} sự kiện Google; hãy đồng bộ lại trong tài khoản hiện tại.`);
     const ids = new Set<string>();
     normalized[table] = rows.map(rawRow => {
       const row = normalizeRow(table, rawRow);

@@ -1,0 +1,52 @@
+import { StrictMode } from 'react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GoogleCalendarSync } from './GoogleCalendarSync';
+import { completeGoogleCalendar, connectGoogleCalendar, disconnectGoogleCalendar, getGoogleCalendarStatus, syncGoogleCalendar } from '../lib/google-calendar';
+
+vi.mock('../lib/google-calendar', () => ({ getGoogleCalendarStatus: vi.fn(), connectGoogleCalendar: vi.fn(), completeGoogleCalendar: vi.fn(), syncGoogleCalendar: vi.fn(), disconnectGoogleCalendar: vi.fn() }));
+
+beforeEach(() => { vi.resetAllMocks(); window.history.replaceState({}, '', '/calendar'); });
+afterEach(cleanup);
+
+describe('Google Calendar account connection', () => {
+  it('shows a per-account connection button and explains that Google is read-only', async () => {
+    vi.mocked(getGoogleCalendarStatus).mockResolvedValue({ configured: true, connected: false });
+    render(<GoogleCalendarSync userId="user-1" />);
+    expect(await screen.findByRole('button', { name: 'Kết nối Google Calendar' })).toBeTruthy();
+    expect(screen.getByText(/Mỗi tài khoản Life OS kết nối Google riêng/)).toBeTruthy(); expect(screen.getByText(/không sửa lịch Google/)).toBeTruthy();
+    expect(connectGoogleCalendar).not.toHaveBeenCalled();
+  });
+
+  it('keeps the connect action visible and actionable when OAuth is not configured', async () => {
+    vi.mocked(getGoogleCalendarStatus).mockResolvedValue({ configured: false, connected: false }); vi.mocked(connectGoogleCalendar).mockRejectedValue(new Error('Quản trị viên chưa cấu hình Google OAuth.'));
+    render(<GoogleCalendarSync userId="user-1" />); const button = await screen.findByRole('button', { name: 'Kết nối Google Calendar' }); await screen.findByText(/Quản trị viên cần cấu hình/);
+    expect((button as HTMLButtonElement).disabled).toBe(false); fireEvent.click(button); expect(await screen.findByText('Quản trị viên chưa cấu hình Google OAuth.')).toBeTruthy(); expect(connectGoogleCalendar).toHaveBeenCalledOnce();
+  });
+
+  it('shows the connected Google account and syncs on demand', async () => {
+    const onSynced = vi.fn(); vi.mocked(getGoogleCalendarStatus).mockResolvedValue({ configured: true, connected: true, googleEmail: 'lan@example.test', calendarName: 'Lịch Lan', lastSyncedAt: new Date().toISOString() }); vi.mocked(syncGoogleCalendar).mockResolvedValue({ configured: true, connected: true, googleEmail: 'lan@example.test', synced: 3, removed: 1 });
+    render(<GoogleCalendarSync userId="user-1" onSynced={onSynced} />);
+    expect(await screen.findByText('lan@example.test')).toBeTruthy(); expect(await screen.findByText(/Đã đồng bộ 3 sự kiện; gỡ 1 sự kiện cũ/)).toBeTruthy(); expect(syncGoogleCalendar).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng bộ ngay' }));
+    await waitFor(() => expect(syncGoogleCalendar).toHaveBeenCalledTimes(2)); expect(onSynced).toHaveBeenCalledTimes(2);
+  });
+
+  it('requires confirmation before disconnecting and removes only the current account connection', async () => {
+    const onSynced = vi.fn(); vi.mocked(getGoogleCalendarStatus).mockResolvedValue({ configured: true, connected: true, googleEmail: 'lan@example.test', lastSyncedAt: new Date().toISOString() }); vi.mocked(syncGoogleCalendar).mockResolvedValue({ configured: true, connected: true, googleEmail: 'lan@example.test', synced: 0, removed: 0 }); vi.mocked(disconnectGoogleCalendar).mockResolvedValue({ configured: true, connected: false });
+    render(<GoogleCalendarSync userId="user-1" onSynced={onSynced} />); await screen.findByText('lan@example.test'); await screen.findByText(/Đã đồng bộ 0 sự kiện/); onSynced.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Ngắt kết nối' })); expect(disconnectGoogleCalendar).not.toHaveBeenCalled(); fireEvent.click(screen.getByRole('button', { name: 'Xác nhận ngắt' }));
+    await waitFor(() => expect(disconnectGoogleCalendar).toHaveBeenCalledOnce()); expect(await screen.findByText(/Đã ngắt kết nối và gỡ bản sao/)).toBeTruthy(); expect(onSynced).toHaveBeenCalledOnce();
+  });
+
+  it('completes an OAuth callback and clears it from the URL', async () => {
+    window.history.replaceState({}, '', '/calendar?google_callback=1'); vi.mocked(completeGoogleCalendar).mockResolvedValue({ configured: true, connected: true, googleEmail: 'lan@example.test' }); vi.mocked(syncGoogleCalendar).mockResolvedValue({ configured: true, connected: true, googleEmail: 'lan@example.test', synced: 2, removed: 0 });
+    render(<StrictMode><GoogleCalendarSync userId="user-1" /></StrictMode>); expect(await screen.findByText(/Đã đồng bộ 2 sự kiện/)).toBeTruthy(); expect(completeGoogleCalendar).toHaveBeenCalledOnce(); expect(getGoogleCalendarStatus).not.toHaveBeenCalled(); expect(window.location.search).toBe('');
+  });
+
+  it('allows retrying a failed status check and surfaces sync errors without hiding the account', async () => {
+    vi.mocked(getGoogleCalendarStatus).mockRejectedValueOnce(new Error('Mạng tạm thời')).mockResolvedValue({ configured: true, connected: true, googleEmail: 'lan@example.test' }); vi.mocked(syncGoogleCalendar).mockRejectedValue(new Error('Google yêu cầu kết nối lại'));
+    render(<GoogleCalendarSync userId="user-1" />); expect(await screen.findByText('Mạng tạm thời')).toBeTruthy(); fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    expect(await screen.findByText('Google yêu cầu kết nối lại')).toBeTruthy(); expect(screen.getByText('lan@example.test')).toBeTruthy(); expect(screen.getByRole('button', { name: 'Kết nối lại Google' })).toBeTruthy();
+  });
+});

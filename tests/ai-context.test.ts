@@ -120,6 +120,13 @@ describe('AI personal data context', () => {
     expect(result.summary.truncated).toBe(true);
   });
 
+  it('exposes sanitized row refs only for operation mode and never exposes owner IDs', async () => {
+    const fetcher = database('all', { tasks: [row('task-ref', { title: 'Việc', status: 'todo' }), row('foreign', { user_id: other, title: 'FOREIGN' })] });
+    const normal = await read(fetcher, 'Công việc'); expect(section(normal.prompt, 'tasks').items[0].ref).toBeUndefined();
+    const operations = await loadAiPersonalContext(fetcher, url, 'public-anon', 'session-token', user, 'Sửa công việc', now, true);
+    expect(section(operations.prompt, 'tasks').items[0].ref).toBe('task-ref'); expect(operations.prompt).toContain('không tự tạo hoặc đoán ref'); expect(operations.prompt).not.toContain(user); expect(operations.prompt).not.toContain('FOREIGN');
+  });
+
   it('lists all supported groups without requiring a migration for core data', () => {
     expect(AI_CONTEXT_CATEGORIES).toHaveLength(15);
   });

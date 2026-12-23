@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Bot, Brain, CheckCircle2, ChevronRight, Feather, Gauge, Info, LoaderCircle, RotateCcw, Save, Settings2, ShieldCheck, Sparkles, WandSparkles, Zap } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { checkAiModel, getAiStatus, type AiDiagnostic, type AiStatus } from '../lib/ai';
-import { AI_LANGUAGES, AI_LENGTHS, AI_MODELS, AI_THINKING, AI_TONES, DEFAULT_AI_PREFERENCES, DEFAULT_GEMINI_MODEL, MAX_AI_INSTRUCTIONS, aiModelName, aiThinkingOptions, isKnownAiModel, normalizeAiDataAccess, normalizeAiModel, normalizeAiPreferences, sameAiPreferences, validateAiPreferences, type AiDataAccess, type AiPreferences } from '../../shared/ai-settings';
+import { AI_LANGUAGES, AI_LENGTHS, AI_MODELS, AI_THINKING, AI_TONES, AI_WRITE_ACCESS_KEYS, DEFAULT_AI_PREFERENCES, DEFAULT_AI_WRITE_ACCESS, DEFAULT_GEMINI_MODEL, MAX_AI_INSTRUCTIONS, aiModelName, aiThinkingOptions, isKnownAiModel, normalizeAiDataAccess, normalizeAiModel, normalizeAiPreferences, normalizeAiWriteAccess, sameAiPreferences, sameAiWriteAccess, validateAiPreferences, type AiDataAccess, type AiPreferences, type AiWriteAccess } from '../../shared/ai-settings';
+import { AI_OPERATION_GROUPS } from '../../shared/ai-operations';
 import { getErrorMessage } from '../utils/errors';
 
 const modelIcons = { 'gemini-3.5-flash-lite': Zap, 'gemini-3.8-flash': Brain, 'gemini-3.6-flash': Gauge, 'gemini-helium': Sparkles, 'gemini-2.5-flash-lite': Feather, 'gemini-4-neon': Brain };
@@ -14,10 +15,14 @@ export function AiSettings() {
   const { user, updateUser } = useApp();
   const savedKey = JSON.stringify(normalizeAiPreferences(user?.settings.ai));
   const savedAccess = normalizeAiDataAccess(user?.settings.aiDataAccess);
+  const savedWrite = normalizeAiWriteAccess(user?.settings.aiWriteAccess);
+  const savedWriteKey = JSON.stringify(savedWrite);
   const [draft, setDraft] = useState<AiPreferences>(() => normalizeAiPreferences(user?.settings.ai));
   const [baseline, setBaseline] = useState<AiPreferences>(() => normalizeAiPreferences(user?.settings.ai));
   const [access, setAccess] = useState<AiDataAccess>(savedAccess);
   const [baselineAccess, setBaselineAccess] = useState<AiDataAccess>(savedAccess);
+  const [writeAccess, setWriteAccess] = useState<AiWriteAccess>(savedWrite);
+  const [baselineWrite, setBaselineWrite] = useState<AiWriteAccess>(savedWrite);
   const [customModel, setCustomModel] = useState(() => {
     const model = normalizeAiPreferences(user?.settings.ai).model;
     return model !== 'default' && !isKnownAiModel(model) ? model : '';
@@ -36,10 +41,10 @@ export function AiSettings() {
 
   useEffect(() => {
     const saved = normalizeAiPreferences(user?.settings.ai);
-    setDraft(saved); setBaseline(saved); setAccess(savedAccess); setBaselineAccess(savedAccess);
+    setDraft(saved); setBaseline(saved); setAccess(savedAccess); setBaselineAccess(savedAccess); setWriteAccess(savedWrite); setBaselineWrite(savedWrite);
     const custom = saved.model !== 'default' && !isKnownAiModel(saved.model);
     setCustomMode(custom); if (custom) setCustomModel(saved.model);
-  }, [user?.id, savedKey, savedAccess]);
+  }, [user?.id, savedKey, savedAccess, savedWriteKey]);
 
   useEffect(() => {
     let active = true;
@@ -55,7 +60,7 @@ export function AiSettings() {
   const customSelected = customMode;
   const modelValid = draft.model === 'default' || Boolean(normalizeAiModel(draft.model));
   const thinkingOptions = aiThinkingOptions(effectiveModel);
-  const dirty = !sameAiPreferences(draft, baseline) || access !== baselineAccess;
+  const dirty = !sameAiPreferences(draft, baseline) || access !== baselineAccess || !sameAiWriteAccess(writeAccess, baselineWrite);
   const selectedModel = AI_MODELS.find(option => option.id === draft.model);
   const selectedName = aiModelName(draft.model, status?.model || DEFAULT_GEMINI_MODEL);
 
@@ -63,7 +68,8 @@ export function AiSettings() {
     setDraft(current => ({ ...current, [key]: value })); setError(''); setSuccess('');
   };
 
-  const changeAccess = (value: AiDataAccess) => { setAccess(value); setError(''); setSuccess(''); };
+  const changeAccess = (value: AiDataAccess) => { setAccess(value); if (value !== 'all_including_locked' && writeAccess.lockedJournal) setWriteAccess(current => ({ ...current, lockedJournal: false })); setError(''); setSuccess(''); };
+  const changeWrite = (key: keyof AiWriteAccess, value: boolean) => { setWriteAccess(current => ({ ...current, [key]: value, ...(key === 'journal' && !value ? { lockedJournal: false } : {}) })); setError(''); setSuccess(''); };
 
   const chooseModel = (model: string) => {
     setCustomMode(model === 'custom');
@@ -85,10 +91,10 @@ export function AiSettings() {
     if (validated.thinking !== 'auto' && !aiThinkingOptions(validated.model === 'default' ? status?.model || DEFAULT_GEMINI_MODEL : validated.model).includes(validated.thinking)) { setError('Mức suy luận này không được model đã chọn hỗ trợ.'); return; }
     setSaving(true); setError(''); setSuccess('');
     try {
-      const saved = await updateUser({ settings: { ...user.settings, ai: validated, ...(access !== 'off' || user.settings.aiDataAccess !== undefined ? { aiDataAccess: access } : {}) } });
+      const saved = await updateUser({ settings: { ...user.settings, ai: validated, ...(access !== 'off' || user.settings.aiDataAccess !== undefined ? { aiDataAccess: access } : {}), ...(user.settings.aiWriteAccess !== undefined || !sameAiWriteAccess(writeAccess, DEFAULT_AI_WRITE_ACCESS) ? { aiWriteAccess: writeAccess } : {}) } });
       if (!saved) throw new Error('Không thể lưu cài đặt AI. Vui lòng thử lại.');
       const custom = validated.model !== 'default' && !isKnownAiModel(validated.model);
-      setDraft(validated); setBaseline(validated); setBaselineAccess(access); setCustomMode(custom); if (custom) setCustomModel(validated.model); setSuccess('Đã lưu cài đặt AI cho tài khoản của bạn.');
+      setDraft(validated); setBaseline(validated); setBaselineAccess(access); setBaselineWrite(writeAccess); setCustomMode(custom); if (custom) setCustomModel(validated.model); setSuccess('Đã lưu cài đặt AI cho tài khoản của bạn.');
     } catch (reason) { setError(getErrorMessage(reason) || 'Không thể lưu cài đặt AI. Vui lòng thử lại.'); }
     finally { setSaving(false); }
   };
@@ -117,7 +123,7 @@ export function AiSettings() {
           <div>
             <Link to="/assistant" className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-100 hover:text-white"><ArrowLeft className="h-3.5 w-3.5" /> Trợ lý AI <ChevronRight className="h-3 w-3" /> Cài đặt</Link>
             <h1 className="mt-4 text-3xl font-bold tracking-tight sm:text-4xl">Cài đặt trợ lý AI</h1>
-            <p className="mt-2 max-w-2xl text-sm text-indigo-100 sm:text-base">Chọn model Gemini, điều chỉnh cách trợ lý trả lời và quản lý quyền đọc dữ liệu. Tùy chọn được lưu riêng cho tài khoản của bạn.</p>
+            <p className="mt-2 max-w-2xl text-sm text-indigo-100 sm:text-base">Chọn model Gemini, điều chỉnh cách trợ lý trả lời và quản lý quyền đọc/ghi dữ liệu. Tùy chọn được lưu riêng cho tài khoản của bạn.</p>
           </div>
           <div className="inline-flex items-center gap-2 self-start rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-sm font-semibold"><Settings2 className="h-4 w-4" /> Gemini</div>
         </div>
@@ -127,10 +133,17 @@ export function AiSettings() {
         <div className="space-y-6">
           <section className="lifeos-panel p-5 sm:p-6" aria-labelledby="ai-access-heading">
             <h2 id="ai-access-heading" className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-white"><ShieldCheck className="h-5 w-5 text-emerald-500" /> Quyền đọc dữ liệu Life OS</h2>
-            <p className="mt-1 text-sm leading-6 text-slate-500 dark:text-slate-400">Mặc định tắt. Khi bật, AI có thể đọc dữ liệu của tài khoản bạn khi bạn gửi tin nhắn: công việc, lịch, mục tiêu, thói quen, hoạt động, ghi chú, nhật ký không khóa, tài chính, quỹ, đầu tư và thông báo. Dữ liệu liên quan được gửi tới Gemini; AI không tự lưu hay thay đổi dữ liệu.</p>
+            <p className="mt-1 text-sm leading-6 text-slate-500 dark:text-slate-400">Mặc định tắt. Khi bật, AI có thể đọc dữ liệu của tài khoản bạn khi bạn gửi tin nhắn: công việc, lịch, mục tiêu, thói quen, hoạt động, ghi chú, nhật ký không khóa, tài chính, quỹ, đầu tư và thông báo. Dữ liệu liên quan được gửi tới Gemini; quyền đọc không tự cấp quyền ghi.</p>
             <label className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><span><span className="block text-sm font-semibold text-slate-900 dark:text-white">Cho phép AI đọc dữ liệu Life OS</span><span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">Chỉ áp dụng cho tài khoản hiện tại và có thể tắt bất kỳ lúc nào.</span></span><input type="checkbox" role="switch" aria-label="Cho phép AI đọc dữ liệu Life OS" checked={access !== 'off'} onChange={event => changeAccess(event.target.checked ? 'all' : 'off')} className="h-5 w-5 shrink-0 accent-indigo-600" /></label>
             <label className={`mt-3 flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700 ${access === 'off' ? 'opacity-60' : ''}`}><span><span className="block text-sm font-semibold text-slate-900 dark:text-white">Bao gồm nhật ký khóa</span><span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">Mặc định không gửi. Chỉ bật nếu bạn muốn AI đọc cả nội dung nhật ký đã khóa.</span></span><input type="checkbox" role="switch" aria-label="Bao gồm nhật ký khóa" checked={access === 'all_including_locked'} disabled={access === 'off'} onChange={event => changeAccess(event.target.checked ? 'all_including_locked' : 'all')} className="h-5 w-5 shrink-0 accent-indigo-600" /></label>
-            <p className="mt-3 text-xs leading-5 text-slate-500 dark:text-slate-400">Quyền chỉ có hiệu lực sau khi bạn lưu. “Khôi phục mặc định” bên dưới chỉ đặt lại model và phong cách, không thay đổi quyền đọc.</p>
+            <p className="mt-3 text-xs leading-5 text-slate-500 dark:text-slate-400">Quyền chỉ có hiệu lực sau khi bạn lưu. “Khôi phục mặc định” bên dưới chỉ đặt lại model và phong cách, không thay đổi quyền đọc hoặc ghi.</p>
+          </section>
+
+          <section className="lifeos-panel p-5 sm:p-6" aria-labelledby="ai-write-heading">
+            <h2 id="ai-write-heading" className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-white"><ShieldCheck className="h-5 w-5 text-indigo-500" /> Quyền ghi theo nhóm</h2>
+            <p className="mt-1 text-sm leading-6 text-slate-500 dark:text-slate-400">Công việc, Lịch, Ghi chú và Phát triển bản thân mặc định được đề xuất và lưu sau khi bạn xác nhận. Nhật ký, Tài chính, Thông báo và Cài đặt an toàn mặc định tắt. Quyền đọc và quyền ghi tách riêng; AI không tự lưu.</p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">{AI_WRITE_ACCESS_KEYS.filter(key => key !== 'lockedJournal').map(key => <label key={key} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700"><span><span className="block text-sm font-semibold text-slate-900 dark:text-white">{AI_OPERATION_GROUPS[key].label}</span><span className="mt-1 block text-xs leading-5 text-slate-500 dark:text-slate-400">{AI_OPERATION_GROUPS[key].description}</span></span><input type="checkbox" role="switch" aria-label={`Cho phép AI ghi: ${AI_OPERATION_GROUPS[key].label}`} checked={writeAccess[key]} onChange={event => changeWrite(key, event.target.checked)} className="h-5 w-5 shrink-0 accent-indigo-600" /></label>)}</div>
+            <label className={`mt-3 flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700 ${!writeAccess.journal || access !== 'all_including_locked' ? 'opacity-60' : ''}`}><span><span className="block text-sm font-semibold text-slate-900 dark:text-white">Cho phép sửa/xóa nhật ký khóa</span><span className="mt-1 block text-xs leading-5 text-slate-500 dark:text-slate-400">Cần bật quyền ghi Nhật ký và quyền đọc “Bao gồm nhật ký khóa”. Tạo bài mới mặc định khóa không cần quyền đọc khóa.</span></span><input type="checkbox" role="switch" aria-label="Cho phép sửa/xóa nhật ký khóa" checked={writeAccess.lockedJournal} disabled={!writeAccess.journal || access !== 'all_including_locked'} onChange={event => changeWrite('lockedJournal', event.target.checked)} className="h-5 w-5 shrink-0 accent-indigo-600" /></label>
           </section>
 
           <section className="lifeos-panel p-5 sm:p-6" aria-labelledby="ai-model-heading">

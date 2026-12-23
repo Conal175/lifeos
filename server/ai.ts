@@ -1,7 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { aiThinkingOptions, DEFAULT_GEMINI_MODEL, normalizeAiModel, validateAiPreferences, type AiPreferences } from '../shared/ai-settings.js';
 import { AI_ACTION_RESPONSE_SCHEMA, aiActionInstruction, parseAiActionResponse, validateAiActionRequest, type AiActionRequest } from '../shared/ai-actions.js';
-import { AiContextError, loadAiPersonalContext, type AiPersonalContext } from './ai-context.js';
+import { AI_CHAT_OPERATIONS_SCHEMA, aiOperationInstruction, parseAiChatOperations } from '../shared/ai-operations.js';
+import { AiContextError, loadAiPersonalContext, timeInVietnam, todayInVietnam, type AiPersonalContext } from './ai-context.js';
 
 export type AiRole = 'user' | 'assistant';
 export interface AiMessage { role: AiRole; content: string }
@@ -12,12 +13,11 @@ export interface AiResult { status: number; body: Record<string, unknown>; heade
 interface ProviderConfig { url: string; native: boolean; model: string; metadataUrl?: string }
 interface ProviderFailure { code: string; message: string; httpStatus?: number }
 
-const MAX_MESSAGE_LENGTH = 2000;
-const MAX_MESSAGES = 12;
-const MAX_BODY_BYTES = 32 * 1024;
+const MAX_BODY_BYTES = 4 * 1024 * 1024; // Transport safety margin below Vercel's request limit; chat itself has no message/character cap.
 const RATE_LIMIT = 15;
 const RATE_WINDOW = 60_000;
 const PROVIDER_TIMEOUT = 20_000;
+const REQUEST_TIMEOUT = 48_000; // Leave room for the browser's 55s limit even when authentication and context are slow.
 const AUTH_TIMEOUT = 10_000;
 const DIAGNOSTIC_TIMEOUT = 8_000;
 const DIAGNOSTIC_CACHE = 60_000;
@@ -96,10 +96,20 @@ async function providerJson(response: Response, signal?: AbortSignal): Promise<u
   finally { if (signal && onAbort) signal.removeEventListener('abort', onAbort); }
 }
 
-async function fetchProvider(fetcher: AiFetcher, url: string, init: RequestInit, attempts = 2): Promise<{ response: Response; data: unknown }> {
+function remainingTimeout(deadline: number | undefined, maximum: number): number {
+  const remaining = deadline === undefined ? maximum : Math.min(maximum, deadline - Date.now());
+  if (remaining <= 0) throw new AiTimeoutError();
+  return remaining;
+}
+
+async function retryDelay(deadline?: number): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, remainingTimeout(deadline, RETRY_DELAY)));
+}
+
+async function fetchProvider(fetcher: AiFetcher, url: string, init: RequestInit, attempts = 2, deadline?: number): Promise<{ response: Response; data: unknown }> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const result = await fetchWithTimeout(fetcher, url, init, PROVIDER_TIMEOUT, async (response, signal) => {
+      const result = await fetchWithTimeout(fetcher, url, init, remainingTimeout(deadline, PROVIDER_TIMEOUT), async (response, signal) => {
         if (!response.ok && response.status !== 400 && response.status !== 403) {
           void response.body?.cancel().catch(() => {});
           return { response, data: null };
@@ -107,13 +117,13 @@ async function fetchProvider(fetcher: AiFetcher, url: string, init: RequestInit,
         return { response, data: await providerJson(response, signal) };
       });
       if (attempt < attempts - 1 && (TRANSIENT_PROVIDER_STATUSES.includes(result.response.status) || result.response.ok && result.data === null)) {
-        await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
+        await retryDelay(deadline);
         continue;
       }
       return result;
     } catch (error) {
       if (attempt >= attempts - 1) throw error;
-      await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
+      await retryDelay(deadline);
     }
   }
 }
@@ -123,15 +133,15 @@ function fallbackConfig(config: ProviderConfig, env: AiEnvironment): ProviderCon
   return providerConfig({ ...env, AI_API_URL: '', AI_MODEL: FALLBACK_GEMINI_MODEL });
 }
 
-async function requestProvider(config: ProviderConfig, env: AiEnvironment, key: string, messages: AiMessage[], preferences: AiPreferences, fetcher: AiFetcher, action?: AiActionRequest, context?: AiPersonalContext) {
+async function requestProvider(config: ProviderConfig, env: AiEnvironment, key: string, messages: AiMessage[], preferences: AiPreferences, fetcher: AiFetcher, action?: AiActionRequest, context?: AiPersonalContext, operationTime?: { today: string; time: string }, deadline?: number) {
   const fallback = preferences.model === 'default' ? fallbackConfig(config, env) : null;
-  const init = (target: ProviderConfig): RequestInit => ({ method: 'POST', headers: providerHeaders(target, key), body: JSON.stringify(providerPayload(target, messages, preferences, action, context)) });
+  const init = (target: ProviderConfig): RequestInit => ({ method: 'POST', headers: providerHeaders(target, key), body: JSON.stringify(providerPayload(target, messages, preferences, action, context, operationTime)) });
   try {
-    const primary = await fetchProvider(fetcher, config.url, init(config), fallback ? 1 : 2);
-    if (fallback && (primary.data === null && primary.response.ok || primary.response.status === 404 || TRANSIENT_PROVIDER_STATUSES.includes(primary.response.status))) return fetchProvider(fetcher, fallback.url, init(fallback), 1);
+    const primary = await fetchProvider(fetcher, config.url, init(config), fallback ? 1 : 2, deadline);
+    if (fallback && (primary.data === null && primary.response.ok || primary.response.status === 404 || TRANSIENT_PROVIDER_STATUSES.includes(primary.response.status))) return fetchProvider(fetcher, fallback.url, init(fallback), 1, deadline);
     return primary;
   } catch (error) {
-    if (fallback) return fetchProvider(fetcher, fallback.url, init(fallback), 1);
+    if (fallback) return fetchProvider(fetcher, fallback.url, init(fallback), 1, deadline);
     throw error;
   }
 }
@@ -144,6 +154,7 @@ function providerFailure(status: number, data: unknown): ProviderFailure {
   if (status === 400) {
     if (/billing|free tier|free_tier|location|region|country|failed_precondition|failed precondition/.test(hint)) return { code: 'AI_PROJECT_ACCESS', httpStatus: status, message: 'Gemini không cho phép dự án hoặc khu vực này gọi API (HTTP 400). Vui lòng kiểm tra trạng thái dự án và thanh toán trong Google AI Studio.' };
     if (/api key|api_key|invalid key/.test(hint)) return { code: 'AI_AUTH_FAILED', httpStatus: status, message: 'Gemini không chấp nhận khóa API (HTTP 400). Vui lòng kiểm tra GEMINI_API_KEY trên Vercel.' };
+    if (/input token|context (?:window|length)|too many tokens|token count.*exceed|exceeds?.*(?:context|input)|maximum.*(?:input|context)|request.*too large/.test(hint)) return { code: 'AI_CONTEXT_LENGTH', httpStatus: status, message: 'Cuộc trò chuyện vượt giới hạn ngữ cảnh của model Gemini. Hãy bắt đầu cuộc trò chuyện mới hoặc chọn model có ngữ cảnh lớn hơn.' };
     return { code: 'AI_INVALID_REQUEST', httpStatus: status, message: 'Gemini từ chối yêu cầu (HTTP 400). Vui lòng kiểm tra model và cấu hình API của ứng dụng.' };
   }
   if (status === 401) return { code: 'AI_AUTH_FAILED', httpStatus: status, message: 'Gemini từ chối khóa API (HTTP 401). Vui lòng kiểm tra GEMINI_API_KEY trên Vercel.' };
@@ -156,6 +167,7 @@ function providerFailure(status: number, data: unknown): ProviderFailure {
     return { code: 'AI_PERMISSION_DENIED', httpStatus: status, message: 'Gemini từ chối quyền truy cập (HTTP 403). Vui lòng kiểm tra quyền của khóa và trạng thái dự án Google.' };
   }
   if (status === 404) return { code: 'AI_MODEL_UNAVAILABLE', httpStatus: status, message: 'Model Gemini không khả dụng (HTTP 404). Hãy chọn model khác trong Cài đặt AI hoặc kiểm tra AI_MODEL.' };
+  if (status === 413) return { code: 'AI_CONTEXT_LENGTH', httpStatus: status, message: 'Cuộc trò chuyện vượt giới hạn ngữ cảnh của model Gemini. Hãy bắt đầu cuộc trò chuyện mới hoặc chọn model có ngữ cảnh lớn hơn.' };
   if (status === 429) return { code: 'PROVIDER_RATE_LIMITED', httpStatus: status, message: 'Gemini đang giới hạn yêu cầu hoặc tài khoản đã hết quota (HTTP 429). Vui lòng kiểm tra hạn mức và thử lại sau.' };
   if (status === 408 || status === 504) return { code: 'AI_PROVIDER_TIMEOUT', httpStatus: status, message: `Gemini phản hồi quá chậm (HTTP ${status}). Vui lòng thử lại sau.` };
   if (status >= 500) return { code: 'AI_UNAVAILABLE', httpStatus: status, message: `Gemini tạm thời không phản hồi thành công (HTTP ${status}). Vui lòng thử lại sau.` };
@@ -188,20 +200,21 @@ function nativeThinking(model: string, preference: AiPreferences['thinking']) {
   return undefined;
 }
 
-function providerPayload(config: ProviderConfig, messages: AiMessage[], preferences: AiPreferences, action?: AiActionRequest, context?: AiPersonalContext) {
-  const prompt = `${preferencePrompt(preferences)}${action ? `\n\n${aiActionInstruction(action.action)}` : ''}`;
-  const maxTokens = action ? Math.max(2048, outputTokens(preferences)) : outputTokens(preferences);
+function providerPayload(config: ProviderConfig, messages: AiMessage[], preferences: AiPreferences, action?: AiActionRequest, context?: AiPersonalContext, operationTime?: { today: string; time: string }) {
+  const prompt = `${preferencePrompt(preferences)}${action ? `\n\n${aiActionInstruction(action.action)}` : ''}${operationTime ? `\n\n${aiOperationInstruction(operationTime.today, operationTime.time)}` : ''}`;
+  const maxTokens = operationTime ? Math.max(8192, outputTokens(preferences)) : action ? Math.max(2048, outputTokens(preferences)) : outputTokens(preferences);
+  const schema = action ? AI_ACTION_RESPONSE_SCHEMA : operationTime ? AI_CHAT_OPERATIONS_SCHEMA : undefined;
   if (config.native) {
     const thinking = nativeThinking(config.model, preferences.thinking);
     return {
       systemInstruction: { parts: [{ text: prompt }] },
       contents: messages.map((message, index) => ({ role: message.role === 'assistant' ? 'model' : 'user', parts: [...(context && index === messages.length - 1 ? [{ text: context.prompt }] : []), { text: message.content }] })),
-      generationConfig: { maxOutputTokens: maxTokens, ...(thinking ? { thinkingConfig: thinking } : {}), ...(action ? { responseMimeType: 'application/json', responseSchema: AI_ACTION_RESPONSE_SCHEMA } : {}) },
+      generationConfig: { maxOutputTokens: maxTokens, ...(thinking ? { thinkingConfig: thinking } : {}), ...(schema ? { responseMimeType: 'application/json', responseSchema: schema } : {}) },
     };
   }
   const reasoning = preferences.thinking !== 'auto' ? preferences.thinking : config.model === 'gemini-3.5-flash-lite' ? undefined : /^gemini-[34](?:[.-]|$)/.test(config.model) || config.model === 'gemini-helium' ? 'low' : undefined;
   const compatible = context ? messages.map((message, index) => index === messages.length - 1 ? { ...message, content: `${context.prompt}\n\nCÂU HỎI HIỆN TẠI:\n${message.content}` } : message) : messages;
-  return { model: config.model, messages: [{ role: 'system', content: prompt }, ...compatible], max_tokens: maxTokens, stream: false, ...(action ? { response_format: { type: 'json_object' } } : {}), ...(new URL(config.url).hostname === 'generativelanguage.googleapis.com' && reasoning ? { reasoning_effort: reasoning } : {}) };
+  return { model: config.model, messages: [{ role: 'system', content: prompt }, ...compatible], max_tokens: maxTokens, stream: false, ...(schema ? { response_format: { type: 'json_object' } } : {}), ...(new URL(config.url).hostname === 'generativelanguage.googleapis.com' && reasoning ? { reasoning_effort: reasoning } : {}) };
 }
 
 function providerReply(data: unknown): { text: string; failure?: ProviderFailure } {
@@ -261,12 +274,12 @@ async function diagnoseProvider(config: ProviderConfig, key: string, fetcher: Ai
 }
 
 function validateMessages(body: unknown): AiMessage[] | null {
-  if (!isObject(body) || !Array.isArray(body.messages) || body.messages.length === 0 || body.messages.length > MAX_MESSAGES) return null;
+  if (!isObject(body) || !Array.isArray(body.messages) || body.messages.length === 0) return null;
   const messages: AiMessage[] = [];
   for (const item of body.messages) {
     if (!isObject(item) || (item.role !== 'user' && item.role !== 'assistant') || typeof item.content !== 'string') return null;
     const content = item.content.trim();
-    if (!content || content.length > MAX_MESSAGE_LENGTH) return null;
+    if (!content) return null;
     messages.push({ role: item.role, content });
   }
   if (messages[messages.length - 1].role !== 'user') return null;
@@ -291,16 +304,19 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
   }
   if (method !== 'POST') return json(405, { error: 'Phương thức không được hỗ trợ.', code: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET, POST' });
 
+  const deadline = Date.now() + REQUEST_TIMEOUT;
   const token = header(request, 'authorization').match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token) return json(401, { error: 'Bạn cần đăng nhập để sử dụng trợ lý AI.', code: 'AUTH_REQUIRED' });
   const actionRequested = isObject(request.body) && request.body.action !== undefined;
   const includePersonalData = isObject(request.body) ? request.body.includePersonalData : undefined;
+  const operationsRequested = isObject(request.body) ? request.body.operations : undefined;
   if (includePersonalData !== undefined && typeof includePersonalData !== 'boolean') return json(400, { error: 'Quyền đọc dữ liệu AI không hợp lệ.', code: 'AI_DATA_ACCESS_INVALID' });
-  if (actionRequested && includePersonalData === true) return json(400, { error: 'Hỏi AI theo trang chỉ dùng dữ liệu bạn chọn; không tự gửi toàn bộ dữ liệu Life OS.', code: 'AI_ACTION_INVALID' });
+  if (operationsRequested !== undefined && typeof operationsRequested !== 'boolean') return json(400, { error: 'Chế độ thao tác AI không hợp lệ.', code: 'AI_OPERATIONS_INVALID' });
+  if (actionRequested && (includePersonalData === true || operationsRequested === true)) return json(400, { error: 'Hỏi AI theo trang chỉ dùng dữ liệu bạn chọn; không tự gửi toàn bộ dữ liệu Life OS.', code: 'AI_ACTION_INVALID' });
   const action = actionRequested ? validateAiActionRequest(request.body) : null;
   if (actionRequested && (!action || (isObject(request.body) && request.body.messages !== undefined))) return json(400, { error: 'Yêu cầu AI không hợp lệ hoặc thiếu dữ liệu đã chọn. Nhật ký khóa không được gửi cho AI.', code: 'AI_ACTION_INVALID' });
   const messages = action ? [{ role: 'user' as const, content: JSON.stringify(action) }] : validateMessages(request.body);
-  if (!messages) return json(400, { error: `Tin nhắn không hợp lệ. Tối đa ${MAX_MESSAGES} tin, mỗi tin ${MAX_MESSAGE_LENGTH} ký tự.`, code: 'INVALID_MESSAGES' });
+  if (!messages) return json(400, { error: 'Tin nhắn không hợp lệ. Hãy nhập nội dung và thử lại.', code: 'INVALID_MESSAGES' });
   const preferences = validateAiPreferences(isObject(request.body) ? request.body.settings : undefined);
   if (!preferences) return json(400, { error: 'Cài đặt AI không hợp lệ. Hãy kiểm tra model, mức suy luận và hướng dẫn tùy chỉnh.', code: 'AI_SETTINGS_INVALID' });
 
@@ -335,7 +351,7 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
 
   let context: AiPersonalContext | undefined;
   if (includePersonalData === true && !action) {
-    try { context = await loadAiPersonalContext(fetcher, supabaseUrl, supabaseKey, token, userId, messages[messages.length - 1].content, time); }
+    try { context = await loadAiPersonalContext(fetcher, supabaseUrl, supabaseKey, token, userId, messages[messages.length - 1].content, time, operationsRequested === true); }
     catch (error) {
       if (error instanceof AiContextError && error.code === 'AI_DATA_ACCESS_REQUIRED') return json(403, { error: 'Tài khoản chưa bật quyền đọc dữ liệu Life OS cho AI. Hãy bật trong Cài đặt AI.', code: 'AI_DATA_ACCESS_REQUIRED' });
       return json(503, { error: 'Không thể đọc dữ liệu Life OS an toàn lúc này. Không có dữ liệu nào được gửi đến Gemini; vui lòng thử lại.', code: 'AI_CONTEXT_UNAVAILABLE' });
@@ -345,7 +361,7 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
   let response: Response;
   let data: unknown;
   try {
-    ({ response, data } = await requestProvider(config, env, apiKey, messages, preferences, fetcher, action || undefined, context));
+    ({ response, data } = await requestProvider(config, env, apiKey, messages, preferences, fetcher, action || undefined, context, operationsRequested === true ? { today: todayInVietnam(time), time: timeInVietnam(time) } : undefined, deadline));
   } catch (error) {
     const failure = transportFailure(error);
     return json(502, { error: failure.message, code: failure.code });
@@ -361,7 +377,12 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
     if (!result) return json(502, { error: 'Gemini không trả về gợi ý hợp lệ hoặc đề xuất không được phép. Vui lòng thử lại.', code: 'AI_ACTION_INVALID' });
     return json(200, { result });
   }
-  return json(200, { reply: text.slice(0, 12000), ...(context ? { context: context.summary } : {}) });
+  if (operationsRequested === true) {
+    const result = parseAiChatOperations(text);
+    if (!result) return json(502, { error: 'Gemini không trả về danh sách thao tác hợp lệ. Chưa có dữ liệu nào được lưu; vui lòng thử lại.', code: 'AI_OPERATIONS_INVALID' });
+    return json(200, { ...result, ...(context ? { context: context.summary } : {}) });
+  }
+  return json(200, { reply: text, ...(context ? { context: context.summary } : {}) });
 }
 
 async function readBody(req: IncomingMessage & { body?: unknown }): Promise<unknown> {
@@ -391,7 +412,7 @@ export async function handleAiRequest(req: IncomingMessage & { body?: unknown },
     catch (error) {
       const tooLarge = error instanceof Error && error.message === 'BODY_TOO_LARGE';
       res.statusCode = tooLarge ? 413 : 400;
-      res.end(JSON.stringify({ error: tooLarge ? 'Yêu cầu quá lớn.' : 'Nội dung yêu cầu không phải JSON hợp lệ.', code: tooLarge ? 'BODY_TOO_LARGE' : 'INVALID_JSON' }));
+      res.end(JSON.stringify({ error: tooLarge ? 'Yêu cầu vượt giới hạn vận chuyển của máy chủ. Hãy chia nội dung thành vài tin nhắn.' : 'Nội dung yêu cầu không phải JSON hợp lệ.', code: tooLarge ? 'BODY_TOO_LARGE' : 'INVALID_JSON' }));
       return;
     }
   }

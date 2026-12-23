@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AI_MODELS, DEFAULT_AI_PREFERENCES, MAX_AI_INSTRUCTIONS, aiModelName, aiThinkingOptions, normalizeAiDataAccess, normalizeAiModel, normalizeAiPreferences, validateAiPreferences } from '../shared/ai-settings';
+import { AI_MODELS, DEFAULT_AI_PREFERENCES, DEFAULT_AI_WRITE_ACCESS, MAX_AI_INSTRUCTIONS, aiModelName, aiThinkingOptions, normalizeAiDataAccess, normalizeAiModel, normalizeAiPreferences, normalizeAiWriteAccess, sameAiWriteAccess, validateAiPreferences } from '../shared/ai-settings';
 
 describe('AI preferences', () => {
   it('uses safe defaults and normalizes user model IDs', () => {
@@ -26,6 +26,13 @@ describe('AI preferences', () => {
     expect(normalizeAiDataAccess('unknown')).toBe('off');
     expect(normalizeAiDataAccess('all')).toBe('all');
     expect(normalizeAiDataAccess('all_including_locked')).toBe('all_including_locked');
+  });
+
+  it('separates write access from read access and keeps sensitive groups off by default', () => {
+    expect(normalizeAiWriteAccess(undefined)).toEqual(DEFAULT_AI_WRITE_ACCESS);
+    expect(normalizeAiWriteAccess({ journal: false, lockedJournal: true, finance: 'true', tasks: false })).toEqual({ ...DEFAULT_AI_WRITE_ACCESS, tasks: false, journal: false, lockedJournal: false, finance: false });
+    expect(sameAiWriteAccess(normalizeAiWriteAccess({ finance: true }), { ...DEFAULT_AI_WRITE_ACCESS, finance: true })).toBe(true);
+    expect(normalizeAiDataAccess(undefined)).toBe('off');
   });
 
   it('offers model-specific thinking levels and keeps unknown models on auto', () => {

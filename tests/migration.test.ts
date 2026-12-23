@@ -9,6 +9,8 @@ const other = '00000000-0000-4000-8000-000000000002';
 const base = readFileSync(resolve('supabase-schema.sql'), 'utf8');
 const migration = readFileSync(resolve('supabase/migrations/20261221000000_phase1_reliability.sql'), 'utf8');
 const backupMigration = readFileSync(resolve('supabase/migrations/20261221010000_phase2_backup.sql'), 'utf8');
+const eventLinkMigration = readFileSync(resolve('supabase/migrations/20261221020000_phase3_ai_event_links.sql'), 'utf8');
+const googleCalendarMigration = readFileSync(resolve('supabase/migrations/20261221030000_phase4_google_calendar.sql'), 'utf8');
 let db: PGlite;
 
 async function scalar(sql: string, params: unknown[] = []) {
@@ -34,7 +36,7 @@ beforeAll(async () => {
   await db.query('INSERT INTO auth.users(id) VALUES ($1),($2)', [user, other]);
   await db.exec(base);
   // Simulate an existing installation that still stores task completion as a date.
-  await db.exec('ALTER TABLE public.tasks ALTER COLUMN completed_at TYPE DATE USING completed_at::date;');
+  await db.exec('ALTER TABLE public.tasks ALTER COLUMN completed_at TYPE DATE USING completed_at::date; ALTER TABLE public.events DROP COLUMN task_id;');
   await db.query(`INSERT INTO public.transactions(id,user_id,type,amount,category,description,date,tags) VALUES ('legacy-fund',$1,'expense',50,'Tiết kiệm','Nạp tiền vào quỹ: legacy','2026-12-20',ARRAY['savings'])`, [user]);
   await db.query(`INSERT INTO public.savings_goals(id,user_id,name,target,current) VALUES ('legacy-goal',$1,'legacy',1000,50)`, [user]);
   await db.query(`INSERT INTO public.debts(id,user_id,type,amount,person,completed) VALUES ('legacy-debt',$1,'owe',100,'Lan',true)`, [user]);
@@ -43,10 +45,46 @@ beforeAll(async () => {
   await db.exec(migration);
   await db.exec(backupMigration);
   await db.exec(backupMigration);
+  await db.exec(eventLinkMigration);
+  await db.exec(eventLinkMigration);
+  await db.exec('DROP TABLE public.google_calendar_connections; ALTER TABLE public.events DROP COLUMN google_calendar_id, DROP COLUMN google_event_id, DROP COLUMN google_html_link, DROP COLUMN google_read_only;');
+  await db.exec(googleCalendarMigration);
+  await db.exec(googleCalendarMigration);
   await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
 });
 
 afterAll(async () => { await db?.close(); });
+
+describe('phase 4 Google Calendar migration', () => {
+  it('adds read-only event metadata and an owner-only connection table', async () => {
+    expect(await scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='events' AND column_name IN ('google_calendar_id','google_event_id','google_html_link','google_read_only')")).toBe(4);
+    expect(await scalar("SELECT relrowsecurity FROM pg_class WHERE oid='public.google_calendar_connections'::regclass")).toBe(true);
+    expect(await scalar("SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='google_calendar_connections' AND qual LIKE '%auth.uid()%user_id%'")).toBe(1);
+  });
+
+  it('enforces actual RLS so one authenticated user cannot read another token row', async () => {
+    await db.query(`INSERT INTO public.google_calendar_connections(user_id,google_email,calendar_id,access_token_cipher,refresh_token_cipher,expires_at) VALUES ($1,'a@example.test','a','cipher-a','refresh-a',now()),($2,'b@example.test','b','cipher-b','refresh-b',now())`, [user, other]);
+    try {
+      await db.exec('SET ROLE authenticated'); await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
+      expect(await scalar('SELECT count(*) FROM public.google_calendar_connections')).toBe(1); expect(await scalar('SELECT google_email FROM public.google_calendar_connections')).toBe('a@example.test');
+      await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [other]); expect(await scalar('SELECT google_email FROM public.google_calendar_connections')).toBe('b@example.test');
+    } finally { await db.exec('RESET ROLE'); await db.query('DELETE FROM public.google_calendar_connections'); await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]); }
+  });
+
+  it('never overwrites a local event with a colliding Google ID or strips an imported source', async () => {
+    await db.query(`INSERT INTO public.events(id,user_id,title,date) VALUES ('collision',$1,'Local','2026-12-21')`, [user]);
+    await expect(db.query(`INSERT INTO public.events(id,user_id,title,date,google_calendar_id,google_event_id,google_read_only) VALUES ('collision',$1,'Google','2026-12-21','calendar','event',true) ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title,google_calendar_id=EXCLUDED.google_calendar_id,google_event_id=EXCLUDED.google_event_id,google_read_only=EXCLUDED.google_read_only`, [user])).rejects.toThrow('sự kiện Life OS');
+    expect(await scalar("SELECT title FROM public.events WHERE id='collision'")).toBe('Local');
+    await db.query(`INSERT INTO public.events(id,user_id,title,date,google_calendar_id,google_event_id,google_read_only) VALUES ('source',$1,'Google','2026-12-21','calendar','source-event',true)`, [user]);
+    await expect(db.query("UPDATE public.events SET google_event_id=NULL WHERE id='source'")).rejects.toThrow('nguồn');
+    await db.query("DELETE FROM public.events WHERE id IN ('collision','source')");
+  });
+
+  it('excludes imported Google events from backups so they cannot be copied to another account', async () => {
+    await db.query("DELETE FROM public.events WHERE id IN ('local','google')"); await db.query(`INSERT INTO public.events(id,user_id,title,date) VALUES ('local',$1,'Local','2026-12-21')`, [user]); await db.query(`INSERT INTO public.events(id,user_id,title,date,google_calendar_id,google_event_id,google_read_only) VALUES ('google',$1,'Google','2026-12-21','calendar','event',true)`, [user]);
+    const backup = await scalar('SELECT public.lifeos_export_backup()'); const data = typeof backup === 'string' ? JSON.parse(backup) : backup; expect(data.data.events.map((row: any) => row.id)).toEqual(['local']); expect(data.data.events[0]).not.toHaveProperty('google_event_id'); await db.query("DELETE FROM public.events WHERE id IN ('local','google')");
+  });
+});
 
 describe('phase 1 PostgreSQL migration', () => {
   it('is repeatable and preserves legacy classifications', async () => {
@@ -57,11 +95,12 @@ describe('phase 1 PostgreSQL migration', () => {
   });
   it('supports assignee, review and event end dates', async () => {
     await db.query(`INSERT INTO public.tasks(id,user_id,title,status,assignee,completed_at) VALUES ('task',$1,'Task','review','Lan','2026-12-20T17:30:00Z')`, [user]);
-    await db.query(`INSERT INTO public.events(id,user_id,title,date,end_date) VALUES ('event',$1,'Event','2026-12-21','2026-12-22')`, [user]);
+    await db.query(`INSERT INTO public.events(id,user_id,title,date,end_date,task_id) VALUES ('event',$1,'Event','2026-12-21','2026-12-22','task')`, [user]);
     expect(await scalar("SELECT assignee FROM public.tasks WHERE id='task'")).toBe('Lan');
     expect(await scalar("SELECT status FROM public.tasks WHERE id='task'")).toBe('review');
     expect(await scalar("SELECT data_type FROM information_schema.columns WHERE table_name='tasks' AND column_name='completed_at'")).toBe('timestamp with time zone');
     expect(await scalar("SELECT end_date::text FROM public.events WHERE id='event'")).toBe('2026-12-22');
+    expect(await scalar("SELECT task_id FROM public.events WHERE id='event'")).toBe('task');
   });
   it('applies savings atomically, blocks overwithdrawal and is idempotent', async () => {
     await reset(); await goal();
@@ -267,16 +306,18 @@ describe('phase 2 PostgreSQL backup', () => {
     await expect(importBackup({}, { settings: { ai: { ...ai, customInstructions: 'x'.repeat(1001) } } }, true)).rejects.toThrow(/hướng dẫn/i);
   });
 
-  it('does not enable AI data access from a backup or overwrite existing consent', async () => {
+  it('does not export or import AI read/write consent, or overwrite existing consent', async () => {
     await resetBackup();
-    const profile = { settings: { theme: 'dark', aiDataAccess: 'all_including_locked' } };
+    const profile = { settings: { theme: 'dark', aiDataAccess: 'all_including_locked', aiWriteAccess: { finance: true, journal: true } } };
     await importBackup({}, profile, true);
     let saved = await scalar('SELECT settings FROM public.profiles WHERE id=$1', [user]) as any;
-    expect(saved.aiDataAccess).toBeUndefined();
-    await db.query(`UPDATE public.profiles SET settings = settings || '{"aiDataAccess":"all"}'::jsonb WHERE id=$1`, [user]);
+    expect(saved.aiDataAccess).toBeUndefined(); expect(saved.aiWriteAccess).toBeUndefined();
+    await db.query(`UPDATE public.profiles SET settings = settings || '{"aiDataAccess":"all","aiWriteAccess":{"finance":false,"journal":false}}'::jsonb WHERE id=$1`, [user]);
+    const exported = await scalar('SELECT public.lifeos_export_backup()') as any;
+    expect(exported.profile.settings.aiDataAccess).toBeUndefined(); expect(exported.profile.settings.aiWriteAccess).toBeUndefined();
     await importBackup({}, profile, true);
     saved = await scalar('SELECT settings FROM public.profiles WHERE id=$1', [user]) as any;
-    expect(saved.aiDataAccess).toBe('all');
+    expect(saved.aiDataAccess).toBe('all'); expect(saved.aiWriteAccess).toEqual({ finance: false, journal: false });
   });
 
   it('rejects unauthenticated export and import', async () => {

@@ -38,7 +38,7 @@ export function SelfDevelopment() {
   
   const isLoading = loadA || loadH || loadG;
 
-  const [activeTab, setActiveTab] = useState<'habits' | 'activities' | 'goals'>('habits');
+  const [activeTab, setActiveTab] = useState<'habits' | 'activities' | 'goals'>(() => { const tab = new URLSearchParams(window.location.search).get('tab'); return tab === 'activities' || tab === 'goals' ? tab : 'habits'; });
   const [showActivityModal, setShowActivityModal] = useState(false);
   const [showHabitModal, setShowHabitModal] = useState(false);
   

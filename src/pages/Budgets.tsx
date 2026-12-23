@@ -33,7 +33,7 @@ export function Budgets() {
   const [createDebtTransaction, setCreateDebtTransaction] = useState(true);
   const [editingBudget, setEditingBudget] = useState<string | null>(null);
   const [editingDebt, setEditingDebt] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'budgets' | 'debts'>('budgets');
+  const [activeTab, setActiveTab] = useState<'budgets' | 'debts'>(() => new URLSearchParams(window.location.search).get('tab') === 'debts' ? 'debts' : 'budgets');
   
   const [budgetForm, setBudgetForm] = useState({ name: '', category: '', limit: '', period: 'month' as 'week' | 'month', startDate: getLocalDateString() });
   const [debtForm, setDebtForm] = useState({ type: 'owe' as 'owe' | 'owed', amount: '', person: '', description: '', dueDate: getLocalDateString() });

@@ -4,9 +4,14 @@ import { SelfDevelopment } from './SelfDevelopment';
 
 vi.mock('../context/AppContext', () => ({ useApp: () => ({ user: { id: 'user' } }) }));
 vi.mock('../hooks/useData', () => ({ useTableData: () => ({ data: [], isLoading: false, addRecord: vi.fn(), updateRecord: vi.fn(), deleteRecord: vi.fn(), error: null, mutationError: null, isSaving: false, refetch: vi.fn() }) }));
-afterEach(cleanup);
+afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); });
 
 describe('self-development navigation', () => {
+  it('opens the requested development tab from an AI result link', () => {
+    window.history.replaceState({}, '', '/self-development?tab=activities'); render(<SelfDevelopment />);
+    expect(screen.getByRole('button', { name: 'Tạo hoạt động' })).toBeTruthy();
+  });
+
   it('separates habits, activities and goals and labels activity creation correctly', () => {
     render(<SelfDevelopment />);
     expect(screen.getByRole('button', { name: 'Tạo thói quen' })).toBeTruthy();

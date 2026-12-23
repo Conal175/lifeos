@@ -1,5 +1,5 @@
 // Type definitions for the application
-import type { AiDataAccess, AiPreferences } from '../../shared/ai-settings';
+import type { AiDataAccess, AiPreferences, AiWriteAccess } from '../../shared/ai-settings';
 
 export interface User {
   id: string;
@@ -18,6 +18,7 @@ export interface User {
     fiscalYearStart: number;
     ai?: AiPreferences;
     aiDataAccess?: AiDataAccess;
+    aiWriteAccess?: Partial<AiWriteAccess>;
   };
   hasSeenDemo?: boolean; // Flag to track if user has seen demo data
 }
@@ -145,6 +146,10 @@ export interface Event {
   recurring?: string | null;
   isTask?: boolean;
   taskId?: string;
+  googleCalendarId?: string | null;
+  googleEventId?: string | null;
+  googleHtmlLink?: string | null;
+  googleReadOnly?: boolean;
 }
 
 export interface Goal {

@@ -102,6 +102,24 @@ describe('AI settings', () => {
     await waitFor(() => expect(app.updateUser).toHaveBeenLastCalledWith({ settings: { ...baseUser.settings, ai: DEFAULT_AI_PREFERENCES, aiDataAccess: 'off' } }));
   });
 
+  it('keeps write permissions independent and only enables locked journal when both gates are set', async () => {
+    page();
+    expect((screen.getByRole('switch', { name: 'Cho phép AI ghi: Công việc' }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('switch', { name: 'Cho phép AI ghi: Tài chính' }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole('switch', { name: 'Cho phép AI ghi: Nhật ký' }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole('switch', { name: 'Cho phép sửa/xóa nhật ký khóa' }) as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('switch', { name: 'Cho phép AI ghi: Nhật ký' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Cho phép AI đọc dữ liệu Life OS' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Bao gồm nhật ký khóa' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Cho phép sửa/xóa nhật ký khóa' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Cho phép AI đọc dữ liệu Life OS' }));
+    expect((screen.getByRole('switch', { name: 'Cho phép sửa/xóa nhật ký khóa' }) as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByRole('switch', { name: 'Cho phép AI ghi: Tài chính' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cài đặt AI' }));
+    await waitFor(() => expect(app.updateUser).toHaveBeenLastCalledWith({ settings: expect.objectContaining({ aiWriteAccess: expect.objectContaining({ journal: true, finance: true, lockedJournal: false }) }) }));
+    expect(app.updateUser.mock.calls.at(-1)?.[0].settings.aiDataAccess ?? 'off').toBe('off');
+  });
+
   it('shows model access errors without claiming inference and links back to chat', async () => {
     vi.mocked(checkAiModel).mockResolvedValue({ configured: true, provider: 'gemini', model: 'gemini-4-neon', diagnostic: { status: 'error', generationTested: false, code: 'AI_PROJECT_ACCESS' } });
     page(); fireEvent.click(screen.getByRole('radio', { name: 'Gemini Neon' }));

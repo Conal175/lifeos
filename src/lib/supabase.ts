@@ -78,7 +78,8 @@ function toDbFormat(tableName: string, data: any) {
     completedHabits: 'completed_habits', estimatedHours: 'estimated_hours',
     currentPrice: 'current_price', transferDirection: 'transfer_direction',
     savingsMovementId: 'savings_movement_id', debtPaymentId: 'debt_payment_id',
-    goalId: 'goal_id', debtId: 'debt_id', paidAmount: 'paid_amount',
+    goalId: 'goal_id', debtId: 'debt_id', taskId: 'task_id', paidAmount: 'paid_amount',
+    googleCalendarId: 'google_calendar_id', googleEventId: 'google_event_id', googleHtmlLink: 'google_html_link', googleReadOnly: 'google_read_only',
   };
 
   for (const [frontKey, dbKey] of Object.entries(mappings)) {
@@ -127,7 +128,8 @@ function fromDbFormat(tableName: string, dbData: any) {
     completed_habits: 'completedHabits', estimated_hours: 'estimatedHours',
     current_price: 'currentPrice', transfer_direction: 'transferDirection',
     savings_movement_id: 'savingsMovementId', debt_payment_id: 'debtPaymentId',
-    goal_id: 'goalId', debt_id: 'debtId', paid_amount: 'paidAmount',
+    goal_id: 'goalId', debt_id: 'debtId', task_id: 'taskId', paid_amount: 'paidAmount',
+    google_calendar_id: 'googleCalendarId', google_event_id: 'googleEventId', google_html_link: 'googleHtmlLink', google_read_only: 'googleReadOnly',
   };
 
   for (const [dbKey, frontKey] of Object.entries(mappings)) {
@@ -199,6 +201,27 @@ export async function fetchUserData<T>(tableName: string, userId: string, dateCo
   return (data || []).map((item: any) => fromDbFormat(tableName, item)) as T[];
 }
 
+export async function fetchAiOperationRows(tableName: string, userId: string): Promise<Record<string, unknown>[]> {
+  if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
+  const rows: Record<string, unknown>[] = [];
+  const pageSize = 200; const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    for (let offset = 0; offset <= 10_000; offset += pageSize) {
+      const end = offset === 10_000 ? offset : offset + pageSize - 1;
+      const { data, error } = await supabase.from(tableName).select('*').eq('user_id', userId).order('id', { ascending: true }).range(offset, end).abortSignal(controller.signal);
+      if (controller.signal.aborted) throw new Error('Không thể kiểm tra dữ liệu hiện tại trong thời gian cho phép. Vui lòng thử lại.');
+      if (error) throw error;
+      const raw = data || [];
+      if (offset === 10_000) { if (raw.length) throw new Error('Dữ liệu quá lớn để kiểm tra thao tác an toàn. Hãy thu hẹp yêu cầu hoặc dùng trang tương ứng.'); return rows; }
+      const page = raw.filter((row: any) => row.user_id === userId).map((row: any) => fromDbFormat(tableName, row));
+      rows.push(...page);
+      if (raw.length < pageSize) return rows;
+    }
+    return rows;
+  } finally { clearTimeout(timer); }
+}
+
 export async function insertData(tableName: string, data: any, idempotent = false) {
   if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
   const dbData = toDbFormat(tableName, data);
@@ -214,8 +237,15 @@ export async function insertData(tableName: string, data: any, idempotent = fals
   if (!saved) throw new Error('Không thể xác nhận dữ liệu đã được lưu. Vui lòng thử lại.');
 }
 
+async function assertEventEditable(id: string) {
+  const { data, error } = await supabase.from('events').select('*').eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (data?.google_event_id || data?.google_read_only) throw new Error('Sự kiện Google chỉ đọc. Hãy sửa hoặc xóa trong Google Calendar.');
+}
+
 export async function updateData(tableName: string, id: string, data: any) {
   if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
+  if (tableName === 'events') await assertEventEditable(id);
   const dbData = toDbFormat(tableName, data);
   const { data: saved, error } = await supabase.from(tableName).update(dbData).eq('id', id).select('id').maybeSingle();
   if (error) throw error;
@@ -224,6 +254,7 @@ export async function updateData(tableName: string, id: string, data: any) {
 
 export async function deleteData(table: string, id: string): Promise<boolean> {
   if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
+  if (table === 'events') await assertEventEditable(id);
   const { data: removed, error } = await supabase.from(table).delete().eq('id', id).select('id').maybeSingle();
   if (error) throw error;
   if (!removed) throw new Error('Không tìm thấy dữ liệu để xóa. Vui lòng tải lại và thử lại.');

@@ -7,6 +7,8 @@
 
 -- 1. Fresh setup: run this file, then supabase/migrations/20261221000000_phase1_reliability.sql
 --    and supabase/migrations/20261221010000_phase2_backup.sql, in that order.
+--    The optional 20261221020000_phase3_ai_event_links.sql adds task_id on older databases.
+--    Run 20261221030000_phase4_google_calendar.sql for Google Calendar on existing databases.
 -- Existing databases: run only the migrations not yet applied (they are safe to repeat).
 
 -- =====================================================
@@ -188,6 +190,10 @@ CREATE TABLE IF NOT EXISTS events (
   color TEXT,
   recurring TEXT,
   task_id TEXT,
+  google_calendar_id TEXT,
+  google_event_id TEXT,
+  google_html_link TEXT,
+  google_read_only BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -197,6 +203,42 @@ CREATE POLICY "Users can CRUD own events" ON events
   FOR ALL USING (auth.uid() = user_id);
 
 CREATE INDEX idx_events_user_date ON events(user_id, date);
+CREATE INDEX idx_events_google_user_calendar ON events(user_id, google_calendar_id, google_event_id);
+CREATE UNIQUE INDEX idx_events_google_identity ON events(user_id, google_calendar_id, google_event_id) WHERE google_event_id IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION public.lifeos_guard_google_event_metadata()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF NEW.google_event_id IS NOT NULL AND (NULLIF(NEW.google_calendar_id, '') IS NULL OR NEW.google_read_only IS DISTINCT FROM true) THEN
+    RAISE EXCEPTION 'Sự kiện Google thiếu thông tin lịch hoặc quyền chỉ đọc.';
+  END IF;
+  IF NEW.google_event_id IS NULL AND NEW.google_read_only IS TRUE THEN RAISE EXCEPTION 'Sự kiện Google thiếu mã nguồn.'; END IF;
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.google_event_id IS NULL AND NEW.google_event_id IS NOT NULL THEN RAISE EXCEPTION 'Không thể ghi đè sự kiện Life OS bằng sự kiện Google.'; END IF;
+    IF OLD.google_event_id IS NOT NULL AND (NEW.google_event_id IS DISTINCT FROM OLD.google_event_id OR NEW.google_calendar_id IS DISTINCT FROM OLD.google_calendar_id OR NEW.google_read_only IS DISTINCT FROM true OR NEW.user_id IS DISTINCT FROM OLD.user_id) THEN RAISE EXCEPTION 'Không thể thay đổi nguồn của sự kiện Google.'; END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER lifeos_guard_google_event_metadata BEFORE INSERT OR UPDATE ON events FOR EACH ROW EXECUTE FUNCTION public.lifeos_guard_google_event_metadata();
+
+CREATE TABLE IF NOT EXISTS google_calendar_connections (
+  user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  google_email TEXT NOT NULL,
+  calendar_id TEXT NOT NULL,
+  calendar_name TEXT,
+  time_zone TEXT,
+  access_token_cipher TEXT NOT NULL,
+  refresh_token_cipher TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  last_synced_at TIMESTAMPTZ,
+  last_error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE google_calendar_connections ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Users can manage own Google Calendar connection" ON google_calendar_connections FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+REVOKE ALL ON google_calendar_connections FROM anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON google_calendar_connections TO authenticated;
 
 -- =====================================================
 -- GOALS TABLE

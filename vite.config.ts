@@ -5,14 +5,17 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type PreviewServer, type ViteDevServer } from "vite";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { handleAiRequest } from "./server/ai";
+import { handleGoogleCalendarRequest } from "./server/google-calendar";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
-  const serverEnv = loadEnv(mode, process.cwd(), ['VITE_', 'AI_', 'GEMINI_', 'SUPABASE_']);
+  const serverEnv = loadEnv(mode, process.cwd(), ['VITE_', 'AI_', 'GEMINI_', 'SUPABASE_', 'GOOGLE_']);
   const installAiApi = (server: ViteDevServer | PreviewServer) => {
+    server.middlewares.use('/api/google-calendar/callback', (req, res) => { void handleGoogleCalendarRequest(req, res, serverEnv, true); });
+    server.middlewares.use('/api/google-calendar', (req, res) => { void handleGoogleCalendarRequest(req, res, serverEnv); });
     server.middlewares.use('/api/ai-chat', (req, res) => { void handleAiRequest(req, res, serverEnv); });
     server.middlewares.use('/api', (_req, res) => {
       res.statusCode = 404;

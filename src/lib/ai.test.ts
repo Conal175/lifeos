@@ -23,15 +23,15 @@ describe('AI client', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('sends only the last 12 messages and the session bearer token', async () => {
+  it('sends the full history and long messages with the session bearer token', async () => {
     vi.mocked(getSession).mockResolvedValue({ access_token: 'session-token' } as any);
     vi.mocked(fetch).mockResolvedValue(response({ reply: '  Xin chào!  ' }));
-    const history = Array.from({ length: 15 }, (_, index) => ({ role: 'user' as const, content: String(index) }));
+    const history = Array.from({ length: 25 }, (_, index) => ({ role: index % 2 ? 'assistant' as const : 'user' as const, content: index === 24 ? 'Kế hoạch dài '.repeat(400) : String(index) }));
     expect(await sendAiMessage(history)).toBe('Xin chào!');
     const [url, init] = vi.mocked(fetch).mock.calls[0];
     expect(url).toBe('/api/ai-chat');
     expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer session-token');
-    expect(JSON.parse(init?.body as string)).toEqual({ messages: history.slice(-12) });
+    expect(JSON.parse(init?.body as string)).toEqual({ messages: history });
   });
 
   it('sends validated per-user settings and reports the effective default model', async () => {
@@ -53,6 +53,15 @@ describe('AI client', () => {
     expect(onContext).toHaveBeenCalledWith(context);
     await sendAiMessage([{ role: 'user', content: 'Riêng tư' }], undefined, { includePersonalData: false });
     expect(JSON.parse(vi.mocked(fetch).mock.calls[1][1]?.body as string)).toEqual({ messages: [{ role: 'user', content: 'Riêng tư' }] });
+  });
+
+  it('requests and normalizes chat operations independently from data access', async () => {
+    vi.mocked(getSession).mockResolvedValue({ access_token: 'session-token' } as any);
+    vi.mocked(fetch).mockResolvedValue(response({ reply: 'Xem trước', operations: [{ type: 'task.create', title: 'Việc', unsafe: 'x' }, { type: 'unsafe' }] }));
+    const onOperations = vi.fn();
+    expect(await sendAiMessage([{ role: 'user', content: 'Tạo công việc' }], undefined, { operations: true, onOperations })).toBe('Xem trước');
+    expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]?.body as string)).toEqual({ messages: [{ role: 'user', content: 'Tạo công việc' }], operations: true });
+    expect(onOperations).toHaveBeenCalledWith([{ type: 'task.create', title: 'Việc' }]);
   });
 
   it('checks a selected model without generating content', async () => {
@@ -83,6 +92,8 @@ describe('AI client', () => {
     await expect(getAiStatus()).rejects.toThrow('API AI bị chặn (HTTP 403)');
     vi.mocked(fetch).mockResolvedValueOnce(new Response('<html>server error</html>', { status: 500, headers: { 'Content-Type': 'text/html' } }));
     await expect(getAiStatus()).rejects.toThrow('API AI lỗi máy chủ (HTTP 500)');
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('too large', { status: 413, headers: { 'Content-Type': 'text/plain' } }));
+    await expect(getAiStatus()).rejects.toThrow('giới hạn vận chuyển');
     vi.mocked(fetch).mockResolvedValueOnce(response({ configured: true, provider: 'other' }));
     await expect(getAiStatus()).rejects.toThrow('API AI chưa dùng Gemini');
   });
@@ -122,7 +133,7 @@ describe('AI client', () => {
       vi.spyOn(stalled, 'json').mockImplementation(() => new Promise(() => {}));
       vi.mocked(fetch).mockResolvedValue(stalled);
       const result = sendAiMessage([{ role: 'user', content: 'Xin chào' }]);
-      const assertion = expect(result).rejects.toThrow('API AI không phản hồi kịp thời');
+      const assertion = expect(result).rejects.toThrow('Mã: AI_CLIENT_TIMEOUT');
       await vi.advanceTimersByTimeAsync(54_999);
       expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(1);

@@ -50,10 +50,15 @@ describe('Life OS backup parsing', () => {
     expect(() => parseBackup(backup({}, { settings: { ai: { customInstructions: 'x'.repeat(1001) } } }))).toThrow('AI');
   });
 
-  it('does not restore personal-data consent from a backup', () => {
-    const result = parseBackup(backup({}, { settings: { theme: 'dark', aiDataAccess: 'all_including_locked' } }));
+  it('does not restore AI read or write consent from a backup', () => {
+    const result = parseBackup(backup({}, { settings: { theme: 'dark', aiDataAccess: 'all_including_locked', aiWriteAccess: { finance: true, journal: true } } }));
     expect(result.backup.profile?.settings).toEqual({ theme: 'dark' });
-    expect(JSON.stringify(result.backup)).not.toContain('all_including_locked');
+    expect(JSON.stringify(result.backup)).not.toContain('all_including_locked'); expect(JSON.stringify(result.backup)).not.toContain('aiWriteAccess');
+  });
+
+  it('does not import Google-derived event copies into another account', () => {
+    const result = parseBackup(backup({ events: [{ id: 'local', title: 'Local', date: '2026-12-21' }, { id: 'google', title: 'Google', date: '2026-12-21', google_event_id: 'event' }] }));
+    expect(result.backup.data.events?.map(row => row.id)).toEqual(['local']); expect(result.warnings.some(warning => warning.includes('sự kiện Google'))).toBe(true);
   });
 
   it('accepts an explicitly empty backup', () => {

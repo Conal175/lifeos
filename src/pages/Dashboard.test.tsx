@@ -13,9 +13,9 @@ afterEach(() => { cleanup(); data.tasks = []; });
 describe('dashboard polish', () => {
   it('links to the assistant and explains empty chart data', () => {
     render(<MemoryRouter><Dashboard /></MemoryRouter>);
-    expect(screen.queryByRole('link', { name: 'Mở trợ lý AI' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Mở trợ lý AI để tạo kế hoạch' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Tóm tắt hôm nay bằng AI' }));
-    expect(screen.getByRole('link', { name: 'Mở trợ lý AI' }).getAttribute('href')).toBe('/assistant');
+    expect(screen.getByRole('link', { name: 'Mở trợ lý AI để tạo kế hoạch' }).getAttribute('href')).toBe('/assistant');
     expect(screen.getByText('Chưa có giao dịch trong 7 ngày gần nhất.')).toBeTruthy();
     expect(screen.getByText('Chưa có chi tiêu trong 60 ngày gần nhất.')).toBeTruthy();
   });

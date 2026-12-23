@@ -22,6 +22,12 @@ describe('calendar', () => {
     expect(eventTimeRange(timestamp, '2026-12-21')).toBe('00:30 - 01:00');
     expect(eventTimeRange(event, '2026-12-22')).toBe('00:00 - 24:00');
   });
+  it('marks Google all-day events and excludes the next day when a timed event ends at midnight', () => {
+    const allDay = { startDate: '2026-12-21', endDate: '2026-12-22', recurring: null, googleEventId: 'g1' };
+    expect(eventDayMinutes(allDay, '2026-12-21')).toEqual({ start: 0, end: 1440 }); expect(eventTimeRange(allDay, '2026-12-22')).toBe('Cả ngày');
+    const midnight = { startDate: '2026-12-21T23:00', endDate: '2026-12-22T00:00', recurring: null, googleEventId: 'g2' };
+    expect(getEventOccurrence(midnight, '2026-12-22')).toBeNull(); expect(getEventOccurrence(midnight, '2026-12-21')).not.toBeNull();
+  });
   it('supports recurring weekdays and an inclusive end', () => {
     const recurring = { startDate: '2026-12-21T09:00', endDate: '2026-12-21T10:00', recurring: 'weekly_custom:1,3|2026-12-28' };
     expect(getEventOccurrence(recurring, '2026-12-23')).not.toBeNull();

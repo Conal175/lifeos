@@ -47,13 +47,19 @@ describe('AI API', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it('validates role, message length, size and the final role', async () => {
-    const fetcher = provider();
-    for (const body of [{}, { messages: [] }, { messages: [{ role: 'system', content: 'x' }] }, { messages: [{ role: 'user', content: ' ' }] }, { messages: [{ role: 'user', content: 'a'.repeat(2001) }] }, { messages: Array.from({ length: 13 }, () => ({ role: 'user', content: 'x' })) }, { messages: [{ role: 'assistant', content: 'x' }] }]) {
+  it('validates roles, nonempty content and the final role without limiting chat history or message length', async () => {
+    const fetcher = provider('long-history-user');
+    for (const body of [{}, { messages: [] }, { messages: [{ role: 'system', content: 'x' }] }, { messages: [{ role: 'user', content: ' ' }] }, { messages: [{ role: 'assistant', content: 'x' }] }]) {
       const result = await processAiRequest({ method: 'POST', headers, body }, env, fetcher);
       expect(result.status).toBe(400);
+      expect(result.body.error).not.toContain('Tối đa');
     }
     expect(fetcher).not.toHaveBeenCalled();
+    const history = Array.from({ length: 25 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: index === 24 ? 'Kế hoạch dài '.repeat(400).trim() : String(index) }));
+    const result = await processAiRequest({ method: 'POST', headers, body: { messages: history } }, env, fetcher);
+    expect(result.status).toBe(200);
+    const payload = JSON.parse(fetcher.mock.calls[1][1]?.body as string);
+    expect(payload.contents).toEqual(history.map(item => ({ role: item.role === 'assistant' ? 'model' : 'user', parts: [{ text: item.content }] })));
   });
 
   it('rejects an expired Supabase session before calling the provider', async () => {
@@ -87,6 +93,13 @@ describe('AI API', () => {
     expect(payload.contents).toEqual([{ role: 'user', parts: [{ text: messages[0].content }] }]);
     expect(JSON.stringify(payload)).not.toContain('must-not-be-forwarded');
     expect(JSON.stringify(result)).not.toContain('provider-secret');
+  });
+
+  it('returns long chat replies without silently truncating them', async () => {
+    const reply = 'Phản hồi dài '.repeat(1500).trim();
+    const fetcher = provider('long-reply-user', reply);
+    const request = post();
+    expect((await processAiRequest(request, request.env, fetcher)).body.reply).toBe(reply);
   });
 
   it('loads saved account consent and sends sanitized personal context only for opted-in chat', async () => {
@@ -137,6 +150,23 @@ describe('AI API', () => {
     const payload = JSON.parse(providerCall[1]?.body as string);
     expect(payload.messages[1].content).toBe('Xin chào'); expect(payload.messages[2].content).toBe('Chào bạn');
     expect(payload.messages[3].content).toContain('Dữ liệu riêng của Lan'); expect(payload.messages[3].content).toContain('CÂU HỎI HIỆN TẠI:\nLập kế hoạch');
+  });
+
+  it('returns structured chat operations and never forwards client-supplied mutations', async () => {
+    const fetcher = provider('operations-user', JSON.stringify({ reply: 'Xem trước', operations: [{ type: 'task.create', title: 'Việc', unsafe: 'x' }, { type: 'event.create', title: 'Lịch', date: '2026-12-21', allDay: true }] }));
+    const request = post({ messages, operations: true, operationsData: 'do-not-forward' });
+    const result = await processAiRequest(request, request.env, fetcher);
+    expect(result.status).toBe(200); expect(result.body).toEqual({ reply: 'Xem trước', operations: [{ type: 'task.create', title: 'Việc' }, { type: 'event.create', title: 'Lịch', date: '2026-12-21', allDay: true }] });
+    const payload = JSON.parse(fetcher.mock.calls[1][1]?.body as string);
+    expect(payload.generationConfig.maxOutputTokens).toBe(8192); expect(payload.generationConfig.responseMimeType).toBe('application/json'); expect(payload.generationConfig.responseSchema.properties.operations.items.properties.type.enum).toContain('task.create');
+    expect(payload.systemInstruction.parts[0].text).toContain('Asia/Ho_Chi_Minh'); expect(JSON.stringify(payload)).not.toContain('do-not-forward');
+  });
+
+  it('rejects invalid operation flags and malformed provider output without saving', async () => {
+    const fetcher = provider('operations-invalid-user', 'plain text');
+    expect((await processAiRequest(post({ messages, operations: 'true' }), env, fetcher)).status).toBe(400);
+    const result = await processAiRequest(post({ messages, operations: true }), env, fetcher);
+    expect(result).toMatchObject({ status: 502, body: { code: 'AI_OPERATIONS_INVALID' } });
   });
 
   it('defaults to the low-latency Gemini Flash-Lite model and ignores unrelated provider keys', async () => {
@@ -243,6 +273,16 @@ describe('AI API', () => {
       const request = post();
       const result = await processAiRequest(request, request.env, fetcher);
       expect(result.body.code).toBe(code);
+      expect(JSON.stringify(result)).not.toContain('provider-secret');
+    }
+  });
+
+  it('explains provider context limits without confusing them with application chat limits', async () => {
+    for (const [index, status] of [400, 413].entries()) {
+      const fetcher = vi.fn<AiFetcher>(async input => String(input).includes('/auth/v1/user') ? new Response(JSON.stringify({ id: `context-limit-${index}` })) : new Response(JSON.stringify({ error: { status: 'INVALID_ARGUMENT', message: 'provider-secret: input token count exceeds the maximum context window' } }), { status }));
+      const request = post();
+      const result = await processAiRequest(request, request.env, fetcher);
+      expect(result.body).toMatchObject({ code: 'AI_CONTEXT_LENGTH', error: expect.stringContaining('giới hạn ngữ cảnh') });
       expect(JSON.stringify(result)).not.toContain('provider-secret');
     }
   });
@@ -359,6 +399,29 @@ describe('AI API', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('shares a 48-second deadline with authentication and personal context so the browser gets a structured timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn<AiFetcher>(async (input, init) => {
+        const url = String(input);
+        if (url.includes('/auth/v1/user')) return new Promise(resolve => setTimeout(() => resolve(new Response(JSON.stringify({ id: 'budget-user' }))), 8_000));
+        if (url.includes('/rest/v1/')) {
+          if (url.includes('/profiles')) return new Promise(resolve => setTimeout(() => resolve(new Response(JSON.stringify([{ id: 'budget-user', settings: { aiDataAccess: 'all' } }]))), 6_000));
+          return new Response('[]');
+        }
+        return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true }));
+      });
+      const request = post({ messages, includePersonalData: true, settings: { model: 'gemini-3.8-flash' } });
+      const result = processAiRequest(request, request.env, fetcher);
+      let settled = false; void result.then(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(47_999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await result).toMatchObject({ status: 502, body: { code: 'AI_TIMEOUT' } });
+      expect(fetcher.mock.calls.filter(([url]) => String(url).includes(':generateContent'))).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('times out stalled Supabase and metadata bodies without contacting the provider', async () => {
     vi.useFakeTimers();
     try {
@@ -434,12 +497,14 @@ describe('AI API', () => {
     expect(JSON.stringify(result)).not.toContain('provider-secret');
   });
 
-  it('rejects oversized pre-parsed requests before forwarding them', async () => {
-    const req = { method: 'POST', headers: {}, body: { messages: [{ role: 'user', content: 'a'.repeat(33_000) }] } } as unknown as IncomingMessage;
-    const res = { statusCode: 200, setHeader: vi.fn(), end: vi.fn() } as unknown as ServerResponse;
-    await handleAiRequest(req, res, env);
-    expect(res.statusCode).toBe(413);
-    expect(JSON.parse(vi.mocked(res.end).mock.calls[0][0] as string).code).toBe('BODY_TOO_LARGE');
+  it('accepts chat above 32 KiB and only rejects requests above the transport safety margin', async () => {
+    for (const [size, expected] of [[40_000, 401], [4 * 1024 * 1024 + 1, 413]] as const) {
+      const req = { method: 'POST', headers: {}, body: { messages: [{ role: 'user', content: 'a'.repeat(size) }] } } as unknown as IncomingMessage;
+      const res = { statusCode: 200, setHeader: vi.fn(), end: vi.fn() } as unknown as ServerResponse;
+      await handleAiRequest(req, res, env);
+      expect(res.statusCode).toBe(expected);
+      expect(JSON.parse(vi.mocked(res.end).mock.calls[0][0] as string).code).toBe(expected === 413 ? 'BODY_TOO_LARGE' : 'AUTH_REQUIRED');
+    }
   });
 
   it('limits repeated requests per authenticated user', async () => {

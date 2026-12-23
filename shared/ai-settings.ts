@@ -15,10 +15,22 @@ export type AiResponseLength = 'short' | 'balanced' | 'detailed';
 export type AiLanguage = 'vi' | 'en' | 'auto';
 export type AiThinking = 'auto' | 'minimal' | 'low' | 'medium' | 'high';
 export type AiDataAccess = 'off' | 'all' | 'all_including_locked';
+export interface AiWriteAccess { tasks: boolean; calendar: boolean; notes: boolean; development: boolean; journal: boolean; finance: boolean; notifications: boolean; settings: boolean; lockedJournal: boolean }
+export const DEFAULT_AI_WRITE_ACCESS: AiWriteAccess = { tasks: true, calendar: true, notes: true, development: true, journal: false, finance: false, notifications: false, settings: false, lockedJournal: false };
+export const AI_WRITE_ACCESS_KEYS = ['tasks', 'calendar', 'notes', 'development', 'journal', 'finance', 'notifications', 'settings', 'lockedJournal'] as const;
 
 export function normalizeAiDataAccess(value: unknown): AiDataAccess {
   return value === 'all' || value === 'all_including_locked' ? value : 'off';
 }
+
+export function normalizeAiWriteAccess(value: unknown): AiWriteAccess {
+  const result = { ...DEFAULT_AI_WRITE_ACCESS };
+  if (value && typeof value === 'object' && !Array.isArray(value)) for (const key of AI_WRITE_ACCESS_KEYS) if (typeof (value as Record<string, unknown>)[key] === 'boolean') result[key] = (value as Record<string, boolean>)[key];
+  if (!result.journal) result.lockedJournal = false;
+  return result;
+}
+
+export function sameAiWriteAccess(left: AiWriteAccess, right: AiWriteAccess): boolean { return AI_WRITE_ACCESS_KEYS.every(key => left[key] === right[key]); }
 
 export interface AiPreferences {
   model: string;
