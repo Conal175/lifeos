@@ -12,6 +12,9 @@ import { GoogleCalendarSync } from '../components/GoogleCalendarSync';
 import { AiActionPanel, type AiApplySelection } from '../components/AiActionPanel';
 import { applyAiCalendarSlots } from '../utils/ai-apply';
 import { eventDate, eventDayMinutes, eventTime, eventTimeRange, getEventOccurrence } from '../utils/calendar';
+import { connectGoogleCalendar, updateGoogleCalendarEvent, GoogleCalendarRequestError } from '../lib/google-calendar';
+import type { GoogleCalendarEventPatch, GoogleCalendarStatus } from '../../shared/google-calendar';
+import { getErrorMessage } from '../utils/errors';
 
 type ViewMode = 'month' | 'week' | 'day';
 const eventColors = ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f97316', '#eab308', '#22c55e', '#06b6d4'];
@@ -55,16 +58,20 @@ export function CalendarPage() {
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [validationError, setValidationError] = useState('');
   const [googleEvent, setGoogleEvent] = useState<Event | null>(null);
+  const [googleStatus, setGoogleStatus] = useState<GoogleCalendarStatus | null>(null);
+  const [googleSaving, setGoogleSaving] = useState(false);
+  const [googleNotice, setGoogleNotice] = useState('');
   
   // ĐÃ NÂNG CẤP: State cho Panel xem chi tiết Task
   const [detailTask, setDetailTask] = useState<string | null>(null);
   const detailTaskData = detailTask ? tasks.find(t => t.id === detailTask) : null;
-  useEffect(() => { setGoogleEvent(null); setShowModal(false); setEditingEventId(null); setDetailTask(null); }, [user?.id]);
+  useEffect(() => { setGoogleEvent(null); setGoogleNotice(''); setValidationError(''); setShowModal(false); setEditingEventId(null); setDetailTask(null); }, [user?.id]);
 
   const [form, setForm] = useState({ 
-    title: '', description: '', startDate: '', startTime: '09:00', endDate: '', endTime: '10:00', color: eventColors[0], 
+    title: '', description: '', startDate: '', startTime: '09:00', endDate: '', endTime: '10:00', color: eventColors[0], allDay: false,
     recurring: '', recurringDays: [] as number[], recurringEndDate: '' 
   });
+  const editingGoogle = Boolean(googleEvent && editingEventId === googleEvent.id);
 
   const navigate = (dir: number) => {
     if (viewMode === 'month') setCurrentDate(dir > 0 ? addMonths(currentDate, 1) : subMonths(currentDate, 1));
@@ -143,14 +150,36 @@ export function CalendarPage() {
   const totalFreeMinutes = useMemo(() => weekFreeSlots.reduce((total, day) => total + day.slots.reduce((dayTotal, slot) => dayTotal + slot.duration, 0), 0), [weekFreeSlots]);
 
   const closeModal = () => {
-    setForm({ title: '', description: '', startDate: '', startTime: '09:00', endDate: '', endTime: '10:00', color: eventColors[0], recurring: '', recurringDays: [], recurringEndDate: '' });
-    setEditingEventId(null);
+    setForm({ title: '', description: '', startDate: '', startTime: '09:00', endDate: '', endTime: '10:00', color: eventColors[0], allDay: false, recurring: '', recurringDays: [], recurringEndDate: '' });
+    setEditingEventId(null); setGoogleEvent(null); setValidationError('');
     setShowModal(false);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (editingEventId && events.some(event => event.id === editingEventId && (event.googleEventId || event.googleReadOnly))) { setValidationError('Sự kiện Google chỉ đọc. Hãy sửa trong Google Calendar.'); return; }
+    if (editingGoogle && googleEvent) {
+      if (googleSaving) return;
+      if (!googleEvent.googleEventId) { setValidationError('Sự kiện Google thiếu mã nguồn. Hãy đồng bộ lại lịch.'); return; }
+      if (form.allDay ? (form.endDate || form.startDate) < form.startDate : `${form.endDate || form.startDate}T${form.endTime}` <= `${form.startDate}T${form.startTime}`) { setValidationError(form.allDay ? 'Ngày kết thúc không được trước ngày bắt đầu.' : 'Thời gian kết thúc phải sau thời gian bắt đầu.'); return; }
+      const patch: GoogleCalendarEventPatch = { eventId: googleEvent.googleEventId, ...(googleEvent.googleEtag ? { etag: googleEvent.googleEtag } : {}) };
+      if (form.title.trim() !== googleEvent.title) patch.title = form.title.trim();
+      if (form.description !== (googleEvent.description || '')) patch.description = form.description;
+      const originalAllDay = !googleEvent.startDate?.includes('T');
+      const scheduleChanged = form.allDay !== originalAllDay || form.startDate !== eventDate(googleEvent.startDate) || form.endDate !== eventDate(googleEvent.endDate || googleEvent.startDate) || !form.allDay && (form.startTime !== eventTime(googleEvent.startDate, '') || form.endTime !== eventTime(googleEvent.endDate, ''));
+      if (scheduleChanged) { patch.allDay = form.allDay; patch.startDate = form.startDate; patch.endDate = form.endDate || form.startDate; if (!form.allDay) { patch.startTime = form.startTime; patch.endTime = form.endTime; } }
+      if (patch.title === undefined && patch.description === undefined && !scheduleChanged) { setValidationError('Không có thay đổi để lưu.'); return; }
+      setValidationError(''); setGoogleSaving(true);
+      try {
+        await updateGoogleCalendarEvent(patch);
+        try { await retryEvents(); } catch { /* Google saved; the next sync can reconcile. */ }
+        setGoogleNotice('Đã cập nhật sự kiện trên Google Calendar.'); closeModal();
+      } catch (reason) {
+        setValidationError(getErrorMessage(reason) || 'Không thể cập nhật sự kiện Google. Vui lòng thử lại.');
+        if (reason instanceof GoogleCalendarRequestError && reason.code === 'GOOGLE_CALENDAR_EDIT_PERMISSION') setGoogleStatus(previous => previous ? { ...previous, canEdit: false } : previous);
+        if (reason instanceof GoogleCalendarRequestError && reason.code === 'GOOGLE_CALENDAR_EVENT_CONFLICT') { try { await retryEvents(); } catch { /* Keep the form and conflict message. */ } }
+      } finally { setGoogleSaving(false); }
+      return;
+    }
     if (form.recurring === 'weekly_custom' && form.recurringDays.length === 0) { setValidationError('Vui lòng chọn ít nhất một thứ trong tuần.'); return; }
     if (form.recurring && form.recurringEndDate && form.recurringEndDate < form.startDate) { setValidationError('Ngày kết thúc lặp phải từ ngày bắt đầu trở đi.'); return; }
     if (`${form.endDate || form.startDate}T${form.endTime}` <= `${form.startDate}T${form.startTime}`) { setValidationError('Thời gian kết thúc phải sau thời gian bắt đầu.'); return; }
@@ -166,8 +195,8 @@ export function CalendarPage() {
     const d = date || todayDate();
     const startH = clickHour !== undefined ? Math.max(START_HOUR, Math.min(clickHour, END_HOUR)) : 9;
     const endH = startH + 1;
-    setForm({ title: '', description: '', startDate: calendarDate(d), endDate: calendarDate(d), startTime: `${startH.toString().padStart(2, '0')}:00`, endTime: endH > 23 ? '23:59' : `${endH.toString().padStart(2, '0')}:00`, color: eventColors[0], recurring: '', recurringDays: [d.getDay()], recurringEndDate: '' });
-    setValidationError(''); setEditingEventId(null); setShowModal(true);
+    setForm({ title: '', description: '', startDate: calendarDate(d), endDate: calendarDate(d), startTime: `${startH.toString().padStart(2, '0')}:00`, endTime: endH > 23 ? '23:59' : `${endH.toString().padStart(2, '0')}:00`, color: eventColors[0], allDay: false, recurring: '', recurringDays: [d.getDay()], recurringEndDate: '' });
+    setValidationError(''); setGoogleEvent(null); setEditingEventId(null); setShowModal(true);
   };
 
   const changeStartTime = (value: string) => {
@@ -180,7 +209,7 @@ export function CalendarPage() {
   };
 
   const openEditModal = (e: any) => {
-    if (e.googleEventId || e.googleReadOnly) { setGoogleEvent(e); return; }
+    if (e.googleEventId || e.googleReadOnly) { setValidationError(''); setGoogleNotice(''); setGoogleEvent(e); setShowModal(false); return; }
     // ĐÃ NÂNG CẤP: NẾU CLICK VÀO TASK/SUBTASK TRÊN LỊCH -> MỞ DETAIL PANEL
     if (e.isTask) {
        setDetailTask(e.taskId);
@@ -205,9 +234,15 @@ export function CalendarPage() {
       recurringType = 'weekly_custom';
     }
 
-    setForm({ title: e.title, description: e.description || '', startDate, startTime, endDate, endTime, color: e.color, recurring: recurringType as any, recurringDays: recDays, recurringEndDate: recEndDate });
-    setEditingEventId(e.id);
+    setForm({ title: e.title, description: e.description || '', startDate, startTime, endDate, endTime, color: e.color, allDay: false, recurring: recurringType as any, recurringDays: recDays, recurringEndDate: recEndDate });
+    setEditingEventId(e.id); setGoogleEvent(null); setValidationError('');
     setShowModal(true);
+  };
+
+  const openGoogleEdit = () => {
+    if (!googleEvent) return;
+    setForm({ title: googleEvent.title, description: googleEvent.description || '', startDate: eventDate(googleEvent.startDate), endDate: eventDate(googleEvent.endDate || googleEvent.startDate), startTime: eventTime(googleEvent.startDate, '09:00'), endTime: eventTime(googleEvent.endDate, '10:00'), color: googleEvent.color, allDay: !googleEvent.startDate?.includes('T'), recurring: '', recurringDays: [], recurringEndDate: '' });
+    setEditingEventId(googleEvent.id); setValidationError(''); setShowModal(true);
   };
 
   // Các hàm tương tác trực tiếp với Task ở Detail Panel
@@ -235,12 +270,14 @@ export function CalendarPage() {
   const openGoogleCalendar = () => {
     const section = document.getElementById('google-calendar-sync');
     section?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-    section?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus({ preventScroll: true });
+    (section?.querySelector<HTMLButtonElement>('[data-google-reauthorize]:not([disabled])') || section?.querySelector<HTMLButtonElement>('button:not([disabled])'))?.focus({ preventScroll: true });
   };
+  const requestGooglePermission = () => { closeModal(); openGoogleCalendar(); const button = document.querySelector<HTMLButtonElement>('[data-google-reauthorize]:not([disabled]), [data-google-connect]:not([disabled])'); if (button) { button.click(); return; } if (googleStatus?.configured) void connectGoogleCalendar().then(result => window.location.assign(result.url)).catch(reason => setValidationError(getErrorMessage(reason) || 'Không thể mở Google để cấp quyền sửa.')); };
 
   return (
     <div className="p-6 space-y-6">
-      <DataFeedback error={eventError || taskError} mutationError={eventMutationError || taskMutationError || validationError} onRetry={() => { if (eventError) retryEvents(); if (taskError) retryTasks(); }} />
+      <DataFeedback error={eventError || taskError} mutationError={eventMutationError || taskMutationError || (!showModal ? validationError : '')} onRetry={() => { if (eventError) retryEvents(); if (taskError) retryTasks(); }} />
+      {googleNotice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300">{googleNotice}</p>}
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">📅 Lịch & Sự kiện</h1>
@@ -256,7 +293,7 @@ export function CalendarPage() {
         </div>
       </div>
 
-      <GoogleCalendarSync key={user?.id || 'anonymous'} userId={user?.id} onSynced={retryEvents} />
+      <GoogleCalendarSync key={user?.id || 'anonymous'} userId={user?.id} onSynced={retryEvents} onStatusChange={setGoogleStatus} />
       {isLoading ? <div className="flex justify-center p-6"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div> : <>
       <AiActionPanel actions={['calendar_suggest']} title="AI cho lịch" description="Khung giờ được kiểm tra với sự kiện, lịch lặp và bước nhỏ có giờ. Chỉ lưu các khung giờ bạn chọn và xác nhận." optionLabel="Chọn sự kiện muốn gửi (tùy chọn)" options={events.map(event => ({ id: event.id, label: event.title, value: `${event.startDate} đến ${event.endDate}${event.recurring ? `; lặp ${event.recurring}` : ''}` }))} calendar={{ events, tasks }} onApply={applyAi} />
 
@@ -295,7 +332,7 @@ export function CalendarPage() {
                   <div className="flex justify-between mb-2"><button type="button" aria-label={`Xem ngày ${format(day, 'dd/MM/yyyy')}`} onClick={event => { event.stopPropagation(); setSelectedDate(day); setCurrentDate(day); setViewMode('day'); }} className={`w-7 h-7 flex items-center justify-center rounded-full font-medium ${isSameDay(day, today) ? 'bg-indigo-600 text-white' : 'dark:text-white hover:bg-indigo-100 dark:hover:bg-indigo-900/30'}`}>{format(day, 'd')}</button></div>
                   <div className="space-y-1">
                     {dayEvents.slice(0, 4).map(e => (
-                      <div key={e.id} onClick={(ev) => { ev.stopPropagation(); openEditModal(e); }} className="text-[11px] px-1.5 py-1 rounded truncate text-white shadow-sm hover:brightness-90 transition-all cursor-pointer" style={{ backgroundColor: e.color }} title={e.googleEventId ? `${e.title} · Google Calendar (chỉ đọc)` : e.title}>
+                      <div key={e.id} onClick={(ev) => { ev.stopPropagation(); openEditModal(e); }} className="text-[11px] px-1.5 py-1 rounded truncate text-white shadow-sm hover:brightness-90 transition-all cursor-pointer" style={{ backgroundColor: e.color }} title={e.googleEventId ? `${e.title} · Google Calendar` : e.title}>
                         {e.recurring && <Repeat className="w-2.5 h-2.5 inline mr-0.5 -mt-0.5 opacity-80" />}
                         {e.googleEventId && <CalendarDays className="mr-0.5 inline h-2.5 w-2.5 -mt-0.5 opacity-90" />}
                         {(e as any).isTask && <CheckCircle className="w-3 h-3 inline mr-0.5 -mt-0.5 opacity-80" />}
@@ -319,7 +356,7 @@ export function CalendarPage() {
               <div key={i} className={`p-3 text-center border-r dark:border-gray-700 last:border-r-0 ${isSameDay(d, today) ? 'text-indigo-600 dark:text-indigo-400 font-bold bg-indigo-50 dark:bg-indigo-900/20' : 'text-gray-600 dark:text-gray-300 font-medium'}`}>
                 <div className="text-xs uppercase opacity-70">{format(d, 'EEE', { locale: vi })}</div>
                 <div className="text-lg mt-0.5">{format(d, 'dd')}</div>
-                {getEventsForDate(d).filter(isGoogleAllDay).map(event => <button key={event.id} type="button" aria-label={`${event.title} Cả ngày`} title="Google Calendar · chỉ đọc" onClick={() => openEditModal(event)} className="mt-1 flex w-full items-center gap-1 truncate rounded bg-blue-100 px-1 py-0.5 text-left text-[10px] font-semibold text-blue-800 hover:bg-blue-200 dark:bg-blue-900/40 dark:text-blue-200"><CalendarDays className="h-3 w-3 shrink-0" /><span className="truncate">{event.title}</span></button>)}
+                {getEventsForDate(d).filter(isGoogleAllDay).map(event => <button key={event.id} type="button" aria-label={`${event.title} Cả ngày`} title="Google Calendar" onClick={() => openEditModal(event)} className="mt-1 flex w-full items-center gap-1 truncate rounded bg-blue-100 px-1 py-0.5 text-left text-[10px] font-semibold text-blue-800 hover:bg-blue-200 dark:bg-blue-900/40 dark:text-blue-200"><CalendarDays className="h-3 w-3 shrink-0" /><span className="truncate">{event.title}</span></button>)}
               </div>
             ))}
           </div>
@@ -339,7 +376,7 @@ export function CalendarPage() {
                       const style = getEventStyle(e, d);
                       if (style.height === '0px') return null;
                       return (
-                        <div key={e.id} onClick={(ev) => { ev.stopPropagation(); openEditModal(e); }} className="absolute left-1 right-1 rounded-lg p-1.5 text-white shadow-md overflow-hidden flex flex-col transition-transform hover:scale-[1.02] hover:z-20 group border border-white/20 cursor-pointer" style={{ ...style, backgroundColor: e.color }} title={e.googleEventId ? `${e.title} · Google Calendar (chỉ đọc)` : e.title}>
+                        <div key={e.id} onClick={(ev) => { ev.stopPropagation(); openEditModal(e); }} className="absolute left-1 right-1 rounded-lg p-1.5 text-white shadow-md overflow-hidden flex flex-col transition-transform hover:scale-[1.02] hover:z-20 group border border-white/20 cursor-pointer" style={{ ...style, backgroundColor: e.color }} title={e.googleEventId ? `${e.title} · Google Calendar` : e.title}>
                           <div className="text-xs font-semibold leading-tight line-clamp-2">
                             {e.recurring && <Repeat className="w-2.5 h-2.5 inline mr-1 -mt-0.5 opacity-80" />}
                             {e.googleEventId && <CalendarDays className="mr-1 inline h-3 w-3 -mt-0.5 opacity-90" />}
@@ -364,7 +401,7 @@ export function CalendarPage() {
           <div className="lg:col-span-3 bg-white dark:bg-gray-800 rounded-xl shadow-sm border dark:border-gray-700 overflow-hidden flex flex-col">
             <div className="p-4 border-b dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50">
                <h3 className="text-lg font-bold text-indigo-600 dark:text-indigo-400">{format(currentDate, "EEEE, dd 'tháng' MM, yyyy", { locale: vi })}</h3>
-               {getEventsForDate(currentDate).filter(isGoogleAllDay).map(event => <button key={event.id} type="button" aria-label={`${event.title} Cả ngày`} title="Google Calendar · chỉ đọc" onClick={() => openEditModal(event)} className="mt-2 flex w-full items-center gap-2 rounded-lg bg-blue-100 px-3 py-2 text-left text-sm font-semibold text-blue-800 hover:bg-blue-200 dark:bg-blue-900/40 dark:text-blue-200"><CalendarDays className="h-4 w-4 shrink-0" /><span className="min-w-0 truncate">{event.title}</span><span className="ml-auto shrink-0 text-xs font-medium">Cả ngày</span></button>)}
+               {getEventsForDate(currentDate).filter(isGoogleAllDay).map(event => <button key={event.id} type="button" aria-label={`${event.title} Cả ngày`} title="Google Calendar" onClick={() => openEditModal(event)} className="mt-2 flex w-full items-center gap-2 rounded-lg bg-blue-100 px-3 py-2 text-left text-sm font-semibold text-blue-800 hover:bg-blue-200 dark:bg-blue-900/40 dark:text-blue-200"><CalendarDays className="h-4 w-4 shrink-0" /><span className="min-w-0 truncate">{event.title}</span><span className="ml-auto shrink-0 text-xs font-medium">Cả ngày</span></button>)}
             </div>
             <div className="overflow-y-auto max-h-[700px] relative custom-scrollbar">
               <div className="grid grid-cols-[80px_1fr] relative">
@@ -377,7 +414,7 @@ export function CalendarPage() {
                        const style = getEventStyle(e, currentDate);
                        if (style.height === '0px') return null;
                        return (
-                          <div key={e.id} onClick={(ev) => { ev.stopPropagation(); openEditModal(e); }} className="absolute left-2 right-4 rounded-xl p-3 text-white shadow-lg flex flex-col transition-all hover:scale-[1.01] hover:shadow-xl group border border-white/20 cursor-pointer" style={{ ...style, backgroundColor: e.color }} title={e.googleEventId ? `${e.title} · Google Calendar (chỉ đọc)` : e.title}>
+                          <div key={e.id} onClick={(ev) => { ev.stopPropagation(); openEditModal(e); }} className="absolute left-2 right-4 rounded-xl p-3 text-white shadow-lg flex flex-col transition-all hover:scale-[1.01] hover:shadow-xl group border border-white/20 cursor-pointer" style={{ ...style, backgroundColor: e.color }} title={e.googleEventId ? `${e.title} · Google Calendar` : e.title}>
                              <div className="flex justify-between items-start">
                                 <span className="font-bold text-base leading-tight">{e.recurring && <Repeat className="w-4 h-4 inline mr-1.5 -mt-0.5 opacity-90" />}{e.googleEventId && <CalendarDays className="mr-1.5 inline h-4 w-4 -mt-0.5 opacity-90" />}{(e as any).isTask && <CheckCircle className="w-4 h-4 inline mr-1.5 -mt-0.5 opacity-90" />}{e.title}</span>
                                 {!(e as any).isTask && !e.googleEventId && !e.googleReadOnly && <button onClick={(ev) => { ev.stopPropagation(); deleteEvent(e.id); }} className="p-1.5 bg-black/20 hover:bg-black/40 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity"><X className="w-4 h-4"/></button>}
@@ -478,32 +515,47 @@ export function CalendarPage() {
         </div>
       )}
 
-      {googleEvent && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setGoogleEvent(null)}><section role="dialog" aria-label="Sự kiện Google Calendar" className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl dark:bg-gray-800" onClick={event => event.stopPropagation()}><div className="flex items-start justify-between gap-3"><div><p className="text-xs font-semibold text-indigo-600 dark:text-indigo-300">Google Calendar · Chỉ đọc</p><h2 className="mt-1 break-words text-xl font-bold text-gray-900 dark:text-white">{googleEvent.title}</h2></div><button type="button" onClick={() => setGoogleEvent(null)} aria-label="Đóng sự kiện Google" className="rounded-lg p-1 hover:bg-gray-100 dark:hover:bg-gray-700"><X className="h-5 w-5 text-gray-500" /></button></div><p className="mt-3 text-sm text-gray-600 dark:text-gray-300">{format(parseLocalDate(eventDate(googleEvent.startDate)), 'dd/MM/yyyy')}{googleEvent.endDate && eventDate(googleEvent.endDate) !== eventDate(googleEvent.startDate) ? ` – ${format(parseLocalDate(eventDate(googleEvent.endDate)), 'dd/MM/yyyy')}` : ''} · {eventTimeRange(googleEvent, eventDate(googleEvent.startDate))}</p>{googleEvent.description && <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-gray-700 dark:text-gray-200">{googleEvent.description}</p>}<p className="mt-4 text-xs text-gray-500 dark:text-gray-400">Sự kiện này được đồng bộ từ Google. Hãy sửa hoặc xóa trực tiếp trong Google Calendar.</p>{googleEvent.googleHtmlLink && <a href={googleEvent.googleHtmlLink} target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex text-sm font-semibold text-indigo-600 hover:underline dark:text-indigo-300">Mở trong Google Calendar</a>}</section></div>}
+      {googleEvent && !showModal && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setGoogleEvent(null)}>
+        <section role="dialog" aria-label="Sự kiện Google Calendar" className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl dark:bg-gray-800" onClick={event => event.stopPropagation()}>
+          <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-semibold text-indigo-600 dark:text-indigo-300">Google Calendar · {googleStatus?.canEdit ? 'Có thể sửa' : 'Sự kiện đã đồng bộ'}</p><h2 className="mt-1 break-words text-xl font-bold text-gray-900 dark:text-white">{googleEvent.title}</h2></div><button type="button" onClick={() => setGoogleEvent(null)} aria-label="Đóng sự kiện Google" className="rounded-lg p-1 hover:bg-gray-100 dark:hover:bg-gray-700"><X className="h-5 w-5 text-gray-500" /></button></div>
+          <p className="mt-3 text-sm text-gray-600 dark:text-gray-300">{format(parseLocalDate(eventDate(googleEvent.startDate)), 'dd/MM/yyyy')}{googleEvent.endDate && eventDate(googleEvent.endDate) !== eventDate(googleEvent.startDate) ? ` – ${format(parseLocalDate(eventDate(googleEvent.endDate)), 'dd/MM/yyyy')}` : ''} · {eventTimeRange(googleEvent, eventDate(googleEvent.startDate))}</p>
+          {googleEvent.description && <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-gray-700 dark:text-gray-200">{googleEvent.description}</p>}
+          <p className="mt-4 text-xs text-gray-500 dark:text-gray-400">Sự kiện đã đồng bộ từ Google. Có thể sửa tiêu đề, ghi chú và thời gian; việc xóa vẫn thực hiện trong Google Calendar.</p>
+          {googleStatus?.connected && googleStatus.canEdit !== true && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Kết nối hiện tại chỉ có quyền đọc. Hãy cấp quyền sửa để chỉnh sửa từ Life OS.</p>}
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            {googleStatus?.connected && googleStatus.canEdit === true ? <button type="button" onClick={openGoogleEdit} className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Sửa sự kiện</button> : <button type="button" onClick={requestGooglePermission} disabled={!googleStatus} className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{!googleStatus ? 'Đang kiểm tra quyền…' : googleStatus.connected ? 'Cấp quyền sửa' : 'Kết nối để sửa'}</button>}
+            {googleEvent.googleHtmlLink && <a href={googleEvent.googleHtmlLink} target="_blank" rel="noopener noreferrer" className="inline-flex text-sm font-semibold text-indigo-600 hover:underline dark:text-indigo-300">Mở trong Google Calendar</a>}
+          </div>
+        </section>
+      </div>}
 
       {/* Modal Thêm/Sửa Sự kiện Lịch */}
       {showModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white dark:bg-gray-800 rounded-2xl w-full max-w-md p-6 shadow-2xl animate-fadeIn max-h-[90vh] overflow-y-auto">
+          <div role="dialog" aria-label={editingGoogle ? 'Sửa sự kiện Google Calendar' : editingEventId ? 'Sửa sự kiện' : 'Thêm sự kiện'} className="bg-white dark:bg-gray-800 rounded-2xl w-full max-w-md p-6 shadow-2xl animate-fadeIn max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-5">
               <h2 className="text-xl font-bold text-gray-900 dark:text-white flex items-center gap-2"><Plus className="w-6 h-6 text-indigo-600" /> {editingEventId ? 'Sửa sự kiện' : 'Thêm sự kiện'}</h2>
-              <button onClick={closeModal} className="p-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"><X className="w-5 h-5 text-gray-500" /></button>
+              <button type="button" onClick={closeModal} aria-label="Đóng biểu mẫu sự kiện" disabled={googleSaving} className="p-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors disabled:opacity-50"><X className="w-5 h-5 text-gray-500" /></button>
             </div>
             <form onSubmit={handleSubmit} className="space-y-5">
               <DataFeedback mutationError={eventMutationError || validationError} />
-              <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Tiêu đề sự kiện *</label><input type="text" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} className="w-full p-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-indigo-500 bg-gray-50 dark:bg-gray-800" required placeholder="VD: Họp dự án..." /></div>
+              {editingGoogle && <p className="rounded-lg bg-indigo-50 p-3 text-xs leading-5 text-indigo-800 dark:bg-indigo-950/30 dark:text-indigo-200">Thay đổi được lưu trực tiếp trên Google. Nếu sự kiện lặp, chỉ sửa lần này; màu và chu kỳ giữ nguyên.</p>}
+              {editingGoogle && googleStatus?.canEdit === false && <button type="button" onClick={requestGooglePermission} className="w-fit rounded-lg border border-amber-300 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-200">Cấp quyền sửa</button>}
+              <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Tiêu đề sự kiện *</label><input type="text" aria-label="Tiêu đề sự kiện" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} className="w-full p-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-indigo-500 bg-gray-50 dark:bg-gray-800" required maxLength={editingGoogle ? 1024 : undefined} placeholder="VD: Họp dự án..." /></div>
+              {editingGoogle && <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300"><input type="checkbox" checked={form.allDay} onChange={e => setForm({ ...form, allDay: e.target.checked })} className="h-4 w-4 accent-indigo-600" /> Cả ngày</label>}
               <div className="grid grid-cols-2 gap-4 bg-gray-50 dark:bg-gray-900/50 p-4 rounded-xl border dark:border-gray-700">
-                <div className="space-y-2"><label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">Bắt đầu</label><input type="date" aria-label="Ngày bắt đầu" value={form.startDate} onChange={e => setForm({ ...form, startDate: e.target.value, endDate: !form.endDate || form.endDate === form.startDate ? e.target.value : form.endDate })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /><input type="time" aria-label="Giờ bắt đầu" value={form.startTime} onChange={e => changeStartTime(e.target.value)} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /></div>
-                <div className="space-y-2"><label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">Kết thúc</label><input type="date" aria-label="Ngày kết thúc" value={form.endDate} onChange={e => setForm({ ...form, endDate: e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /><input type="time" aria-label="Giờ kết thúc" value={form.endTime} onChange={e => setForm({ ...form, endTime: e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required /></div>
+                <div className="space-y-2"><label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">Bắt đầu</label><input type="date" aria-label="Ngày bắt đầu" value={form.startDate} onChange={e => setForm({ ...form, startDate: e.target.value, endDate: !form.endDate || form.endDate === form.startDate ? e.target.value : form.endDate })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required />{(!editingGoogle || !form.allDay) && <input type="time" aria-label="Giờ bắt đầu" value={form.startTime} onChange={e => changeStartTime(e.target.value)} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required />}</div>
+                <div className="space-y-2"><label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">Kết thúc</label><input type="date" aria-label="Ngày kết thúc" value={form.endDate} onChange={e => setForm({ ...form, endDate: e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required />{(!editingGoogle || !form.allDay) && <input type="time" aria-label="Giờ kết thúc" value={form.endTime} onChange={e => setForm({ ...form, endTime: e.target.value })} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" required />}</div>
               </div>
-              <details open={editingEventId ? true : undefined} className="rounded-xl border border-gray-200 p-3 dark:border-gray-700"><summary className="cursor-pointer text-sm font-medium text-indigo-600 dark:text-indigo-400">Tùy chọn nâng cao (lặp lại, ghi chú, màu)</summary><div className="mt-3 space-y-4"><div className="space-y-2">
+              <details open={editingEventId ? true : undefined} className="rounded-xl border border-gray-200 p-3 dark:border-gray-700"><summary className="cursor-pointer text-sm font-medium text-indigo-600 dark:text-indigo-400">{editingGoogle ? 'Ghi chú sự kiện' : 'Tùy chọn nâng cao (lặp lại, ghi chú, màu)'}</summary><div className="mt-3 space-y-4">{!editingGoogle && <div className="space-y-2">
                   <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1"><Repeat className="w-3 h-3"/> Lặp lại sự kiện</label>
                   <select value={form.recurring} onChange={e => { const val = e.target.value; let days = form.recurringDays; if (val === 'weekly_custom' && days.length === 0) { const dStr = form.startDate; const d = dStr ? parseLocalDate(dStr) : todayDate(); days = [d.getDay()]; } setForm({ ...form, recurring: val as any, recurringDays: days }); }} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500"><option value="">Không lặp lại</option><option value="daily">Hằng ngày</option><option value="weekly">Hằng tuần (Cùng thứ)</option><option value="weekly_custom">Tùy chọn thứ trong tuần</option><option value="monthly">Hằng tháng (Cùng ngày)</option></select>
                   {form.recurring === 'weekly_custom' && <div className="flex gap-1 mt-2">{[{ l: 'T2', v: 1 }, { l: 'T3', v: 2 }, { l: 'T4', v: 3 }, { l: 'T5', v: 4 }, { l: 'T6', v: 5 }, { l: 'T7', v: 6 }, { l: 'CN', v: 0 }].map(day => { const isSelected = form.recurringDays.includes(day.v); return <button key={day.v} type="button" onClick={() => { const next = isSelected ? form.recurringDays.filter(d => d !== day.v) : [...form.recurringDays, day.v]; setForm({...form, recurringDays: next}); }} className={`flex-1 py-1.5 text-xs font-bold rounded-md transition-colors border ${isSelected ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700'}`}>{day.l}</button> })}</div>}
                   {form.recurring && <div className="mt-3 pt-2 border-t border-dashed dark:border-gray-700"><label className="block text-xs font-bold text-gray-500 mb-1">Lặp lại đến ngày (Tùy chọn)</label><input type="date" value={form.recurringEndDate} onChange={e => setForm({...form, recurringEndDate: e.target.value})} min={form.startDate} className="w-full p-2 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500" /></div>}
-                </div>
-              <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Ghi chú thêm</label><textarea value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} className="w-full p-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white resize-none bg-gray-50 dark:bg-gray-800 focus:ring-2 focus:ring-indigo-500" rows={2} placeholder="Nhập ghi chú..." /></div>
-              <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Phân loại màu sắc</label><div className="flex gap-3 flex-wrap">{eventColors.map(color => <button key={color} type="button" onClick={() => setForm({ ...form, color })} className={`w-8 h-8 rounded-full transition-all duration-200 ${form.color === color ? 'ring-4 ring-offset-2 ring-indigo-200 dark:ring-offset-gray-800 scale-110 shadow-lg' : 'hover:scale-110 opacity-80 hover:opacity-100'}`} style={{ backgroundColor: color }} />)}</div></div></div></details>
-              <div className="pt-3 flex gap-3"><button type="button" onClick={closeModal} className="flex-1 py-3 border dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-xl font-bold hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">Hủy</button><button type="submit" disabled={isSaving} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl font-bold transition-colors shadow-md shadow-indigo-500/25 disabled:opacity-50">{editingEventId ? 'Cập nhật' : 'Lưu sự kiện'}</button></div>
+                </div>}
+              <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Ghi chú thêm</label><textarea aria-label="Ghi chú thêm" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} className="w-full p-3 border dark:border-gray-600 rounded-xl dark:bg-gray-700 dark:text-white resize-none bg-gray-50 dark:bg-gray-800 focus:ring-2 focus:ring-indigo-500" rows={2} maxLength={editingGoogle ? 8192 : undefined} placeholder="Nhập ghi chú..." /></div>
+              {!editingGoogle && <div><label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Phân loại màu sắc</label><div className="flex gap-3 flex-wrap">{eventColors.map(color => <button key={color} type="button" onClick={() => setForm({ ...form, color })} className={`w-8 h-8 rounded-full transition-all duration-200 ${form.color === color ? 'ring-4 ring-offset-2 ring-indigo-200 dark:ring-offset-gray-800 scale-110 shadow-lg' : 'hover:scale-110 opacity-80 hover:opacity-100'}`} style={{ backgroundColor: color }} />)}</div></div>}</div></details>
+              <div className="pt-3 flex gap-3"><button type="button" onClick={closeModal} disabled={googleSaving} className="flex-1 py-3 border dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-xl font-bold hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50">Hủy</button><button type="submit" disabled={isSaving || googleSaving} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-xl font-bold transition-colors shadow-md shadow-indigo-500/25 disabled:opacity-50">{googleSaving ? 'Đang lưu lên Google…' : editingEventId ? 'Cập nhật' : 'Lưu sự kiện'}</button></div>
             </form>
           </div>
         </div>

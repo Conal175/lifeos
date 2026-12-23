@@ -194,6 +194,7 @@ CREATE TABLE IF NOT EXISTS events (
   google_event_id TEXT,
   google_html_link TEXT,
   google_read_only BOOLEAN NOT NULL DEFAULT false,
+  google_etag TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -210,9 +211,9 @@ CREATE OR REPLACE FUNCTION public.lifeos_guard_google_event_metadata()
 RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   IF NEW.google_event_id IS NOT NULL AND (NULLIF(NEW.google_calendar_id, '') IS NULL OR NEW.google_read_only IS DISTINCT FROM true) THEN
-    RAISE EXCEPTION 'Sự kiện Google thiếu thông tin lịch hoặc quyền chỉ đọc.';
+    RAISE EXCEPTION 'Sự kiện Google thiếu thông tin lịch hoặc dấu nguồn.';
   END IF;
-  IF NEW.google_event_id IS NULL AND NEW.google_read_only IS TRUE THEN RAISE EXCEPTION 'Sự kiện Google thiếu mã nguồn.'; END IF;
+  IF NEW.google_event_id IS NULL AND (NEW.google_read_only IS TRUE OR NULLIF(NEW.google_etag, '') IS NOT NULL) THEN RAISE EXCEPTION 'Sự kiện Google thiếu mã nguồn.'; END IF;
   IF TG_OP = 'UPDATE' THEN
     IF OLD.google_event_id IS NULL AND NEW.google_event_id IS NOT NULL THEN RAISE EXCEPTION 'Không thể ghi đè sự kiện Life OS bằng sự kiện Google.'; END IF;
     IF OLD.google_event_id IS NOT NULL AND (NEW.google_event_id IS DISTINCT FROM OLD.google_event_id OR NEW.google_calendar_id IS DISTINCT FROM OLD.google_calendar_id OR NEW.google_read_only IS DISTINCT FROM true OR NEW.user_id IS DISTINCT FROM OLD.user_id) THEN RAISE EXCEPTION 'Không thể thay đổi nguồn của sự kiện Google.'; END IF;
@@ -227,6 +228,7 @@ CREATE TABLE IF NOT EXISTS google_calendar_connections (
   calendar_id TEXT NOT NULL,
   calendar_name TEXT,
   time_zone TEXT,
+  granted_scopes TEXT,
   access_token_cipher TEXT NOT NULL,
   refresh_token_cipher TEXT NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,

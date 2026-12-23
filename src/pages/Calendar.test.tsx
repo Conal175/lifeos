@@ -1,15 +1,19 @@
+import { useEffect } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CalendarPage } from './Calendar';
 import { format } from 'date-fns';
 import { todayDate } from '../utils/date';
+import { GoogleCalendarRequestError, updateGoogleCalendarEvent } from '../lib/google-calendar';
+import type { GoogleCalendarStatus } from '../../shared/google-calendar';
 
-const addRecord = vi.fn(); const updateRecord = vi.fn(); const deleteRecord = vi.fn(); let eventRows: any[] = []; let currentUserId = 'user-1';
+const addRecord = vi.fn(); const updateRecord = vi.fn(); const deleteRecord = vi.fn(); const refetchEvents = vi.fn(); const refetchTasks = vi.fn(); let eventRows: any[] = []; let currentUserId = 'user-1'; let googleStatus: GoogleCalendarStatus | null = { configured: true, connected: true, canEdit: true };
 vi.mock('../context/AppContext', () => ({ useApp: () => ({ user: { id: currentUserId } }) }));
-vi.mock('../hooks/useData', () => ({ useTableData: (table: string) => ({ data: table === 'events' ? eventRows : [], isLoading: false, addRecord, updateRecord, deleteRecord, error: null, mutationError: null, isSaving: false, refetch: vi.fn() }) }));
-vi.mock('../components/GoogleCalendarSync', () => ({ GoogleCalendarSync: () => null }));
+vi.mock('../hooks/useData', () => ({ useTableData: (table: string) => ({ data: table === 'events' ? eventRows : [], isLoading: false, addRecord, updateRecord, deleteRecord, error: null, mutationError: null, isSaving: false, refetch: table === 'events' ? refetchEvents : refetchTasks }) }));
+vi.mock('../components/GoogleCalendarSync', () => ({ GoogleCalendarSync: ({ onStatusChange }: { onStatusChange?: (status: GoogleCalendarStatus | null) => void }) => { useEffect(() => { onStatusChange?.(googleStatus); }, [onStatusChange]); return null; } }));
+vi.mock('../lib/google-calendar', async importOriginal => ({ ...await importOriginal<object>(), updateGoogleCalendarEvent: vi.fn() }));
 
-afterEach(() => { cleanup(); addRecord.mockReset(); updateRecord.mockReset(); deleteRecord.mockReset(); eventRows = []; currentUserId = 'user-1'; delete (window as any).matchMedia; });
+afterEach(() => { cleanup(); addRecord.mockReset(); updateRecord.mockReset(); deleteRecord.mockReset(); refetchEvents.mockReset(); refetchTasks.mockReset(); vi.mocked(updateGoogleCalendarEvent).mockReset(); eventRows = []; currentUserId = 'user-1'; googleStatus = { configured: true, connected: true, canEdit: true }; delete (window as any).matchMedia; });
 
 describe('Calendar form', () => {
   it('always exposes a Google connection shortcut beside the Calendar title', () => {
@@ -30,10 +34,10 @@ describe('Calendar form', () => {
     expect((screen.getByLabelText('Giờ kết thúc') as HTMLInputElement).value).toBe('13:00');
   });
 
-  it('shows imported Google events as read-only and leaves them out of the editable form', () => {
+  it('shows imported Google details and offers editing when permission is granted', () => {
     const day = format(todayDate(), 'yyyy-MM-dd'); eventRows = [{ id: 'google', title: 'Họp Google', startDate: `${day}T10:00`, endDate: `${day}T11:00`, color: '#4285f4', googleEventId: 'g1', googleReadOnly: true, googleHtmlLink: 'https://calendar.google.com/event' }];
     render(<CalendarPage />); fireEvent.click(screen.getByRole('button', { name: 'Ngày' })); fireEvent.click(screen.getAllByText('Họp Google')[0]);
-    expect(screen.getByRole('dialog', { name: 'Sự kiện Google Calendar' })).toBeTruthy(); expect(screen.getByText('Google Calendar · Chỉ đọc')).toBeTruthy(); expect(screen.getByRole('link', { name: 'Mở trong Google Calendar' }).getAttribute('href')).toBe('https://calendar.google.com/event'); expect(screen.queryByPlaceholderText('VD: Họp dự án...')).toBeNull(); expect(updateRecord).not.toHaveBeenCalled(); expect(deleteRecord).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Sự kiện Google Calendar' })).toBeTruthy(); expect(screen.getByText('Google Calendar · Có thể sửa')).toBeTruthy(); expect(screen.getByRole('link', { name: 'Mở trong Google Calendar' }).getAttribute('href')).toBe('https://calendar.google.com/event'); expect(screen.getByRole('button', { name: 'Sửa sự kiện' })).toBeTruthy(); expect(screen.queryByPlaceholderText('VD: Họp dự án...')).toBeNull(); expect(updateRecord).not.toHaveBeenCalled(); expect(deleteRecord).not.toHaveBeenCalled();
   });
 
   it('clears a Google detail dialog when the Life OS account changes', () => {
@@ -45,6 +49,27 @@ describe('Calendar form', () => {
     const day = format(todayDate(), 'yyyy-MM-dd'); eventRows = [{ id: 'google', title: 'Nghỉ Google', startDate: day, endDate: day, color: '#4285f4', googleEventId: 'g1', googleReadOnly: true }];
     render(<CalendarPage />); fireEvent.click(screen.getByRole('button', { name: 'Ngày' })); expect(screen.getByRole('button', { name: 'Nghỉ Google Cả ngày' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: `Thêm sự kiện ${format(todayDate(), 'dd/MM')} lúc 10:00` })); expect(screen.getByPlaceholderText('VD: Họp dự án...')).toBeTruthy();
+  });
+
+  it('edits Google through the authenticated API and refreshes the event list', async () => {
+    const day = format(todayDate(), 'yyyy-MM-dd'); eventRows = [{ id: 'google', title: 'Họp Google', description: 'Cũ', startDate: `${day}T10:00`, endDate: `${day}T11:00`, color: '#4285f4', googleEventId: 'g1', googleReadOnly: true, googleEtag: '"v1"' }]; vi.mocked(updateGoogleCalendarEvent).mockResolvedValue({ configured: true, connected: true, canEdit: true, updated: true });
+    render(<CalendarPage />); fireEvent.click(screen.getByRole('button', { name: 'Ngày' })); fireEvent.click(screen.getAllByText('Họp Google')[0]); fireEvent.click(screen.getByRole('button', { name: 'Sửa sự kiện' }));
+    expect(screen.getByRole('dialog', { name: 'Sửa sự kiện Google Calendar' })).toBeTruthy(); expect(screen.queryByText('Phân loại màu sắc')).toBeNull(); fireEvent.change(screen.getByLabelText('Tiêu đề sự kiện'), { target: { value: 'Họp mới' } }); fireEvent.change(screen.getByLabelText('Ghi chú thêm'), { target: { value: 'Mới' } }); fireEvent.click(screen.getByRole('button', { name: 'Cập nhật' }));
+    await waitFor(() => expect(updateGoogleCalendarEvent).toHaveBeenCalledWith({ eventId: 'g1', etag: '"v1"', title: 'Họp mới', description: 'Mới' })); expect(updateRecord).not.toHaveBeenCalled(); expect(refetchEvents).toHaveBeenCalledOnce(); expect(await screen.findByText('Đã cập nhật sự kiện trên Google Calendar.')).toBeTruthy(); expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('supports Google all-day editing without exposing time or recurrence controls', async () => {
+    const day = format(todayDate(), 'yyyy-MM-dd'); eventRows = [{ id: 'google', title: 'Nghỉ Google', startDate: day, endDate: day, color: '#4285f4', googleEventId: 'g1', googleReadOnly: true }]; vi.mocked(updateGoogleCalendarEvent).mockResolvedValue({ configured: true, connected: true, updated: true });
+    render(<CalendarPage />); fireEvent.click(screen.getByRole('button', { name: 'Ngày' })); fireEvent.click(screen.getByRole('button', { name: 'Nghỉ Google Cả ngày' })); fireEvent.click(screen.getByRole('button', { name: 'Sửa sự kiện' }));
+    expect((screen.getByRole('checkbox', { name: 'Cả ngày' }) as HTMLInputElement).checked).toBe(true); expect(screen.queryByLabelText('Giờ bắt đầu')).toBeNull(); expect(screen.queryByText('Lặp lại sự kiện')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Ngày kết thúc'), { target: { value: '2099-12-31' } }); fireEvent.click(screen.getByRole('button', { name: 'Cập nhật' })); await waitFor(() => expect(updateGoogleCalendarEvent).toHaveBeenCalledWith({ eventId: 'g1', allDay: true, startDate: day, endDate: '2099-12-31' }));
+  });
+
+  it('shows reauthorization for old read-only grants and keeps failed Google edits open', async () => {
+    const day = format(todayDate(), 'yyyy-MM-dd'); eventRows = [{ id: 'google', title: 'Họp Google', startDate: `${day}T10:00`, endDate: `${day}T11:00`, color: '#4285f4', googleEventId: 'g1' }]; googleStatus = { configured: true, connected: true, canEdit: false };
+    const view = render(<CalendarPage />); fireEvent.click(screen.getByRole('button', { name: 'Ngày' })); fireEvent.click(screen.getAllByText('Họp Google')[0]); expect(screen.getByText(/Kết nối hiện tại chỉ có quyền đọc/)).toBeTruthy(); expect(screen.getByRole('button', { name: 'Cấp quyền sửa' })).toBeTruthy(); expect(screen.queryByRole('button', { name: 'Sửa sự kiện' })).toBeNull(); fireEvent.click(screen.getByRole('button', { name: 'Đóng sự kiện Google' })); view.unmount();
+    googleStatus = { configured: true, connected: true, canEdit: true }; vi.mocked(updateGoogleCalendarEvent).mockRejectedValue(new GoogleCalendarRequestError('Sự kiện đã thay đổi trên Google.', 'GOOGLE_CALENDAR_EVENT_CONFLICT', 409));
+    render(<CalendarPage />); fireEvent.click(screen.getByRole('button', { name: 'Ngày' })); fireEvent.click(screen.getAllByText('Họp Google')[0]); fireEvent.click(screen.getByRole('button', { name: 'Sửa sự kiện' })); fireEvent.change(screen.getByLabelText('Tiêu đề sự kiện'), { target: { value: 'Thử' } }); fireEvent.click(screen.getByRole('button', { name: 'Cập nhật' })); expect(await screen.findByText('Sự kiện đã thay đổi trên Google.')).toBeTruthy(); expect(screen.getByRole('dialog', { name: 'Sửa sự kiện Google Calendar' })).toBeTruthy(); expect(refetchEvents).toHaveBeenCalledOnce();
   });
 
   it('keeps the event and modal open when the network save fails', async () => {

@@ -1,6 +1,7 @@
 import { createClient, SupabaseClient, Session, User as SupabaseUser } from '@supabase/supabase-js';
 import { calendarDate, getDaysAgo } from '../utils/date';
 import type { BackupFile, BackupImportResult } from '../utils/backup';
+import type { GoogleCalendarEventPatch } from '../../shared/google-calendar';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
@@ -79,7 +80,7 @@ function toDbFormat(tableName: string, data: any) {
     currentPrice: 'current_price', transferDirection: 'transfer_direction',
     savingsMovementId: 'savings_movement_id', debtPaymentId: 'debt_payment_id',
     goalId: 'goal_id', debtId: 'debt_id', taskId: 'task_id', paidAmount: 'paid_amount',
-    googleCalendarId: 'google_calendar_id', googleEventId: 'google_event_id', googleHtmlLink: 'google_html_link', googleReadOnly: 'google_read_only',
+    googleCalendarId: 'google_calendar_id', googleEventId: 'google_event_id', googleHtmlLink: 'google_html_link', googleReadOnly: 'google_read_only', googleEtag: 'google_etag',
   };
 
   for (const [frontKey, dbKey] of Object.entries(mappings)) {
@@ -129,7 +130,7 @@ function fromDbFormat(tableName: string, dbData: any) {
     current_price: 'currentPrice', transfer_direction: 'transferDirection',
     savings_movement_id: 'savingsMovementId', debt_payment_id: 'debtPaymentId',
     goal_id: 'goalId', debt_id: 'debtId', task_id: 'taskId', paid_amount: 'paidAmount',
-    google_calendar_id: 'googleCalendarId', google_event_id: 'googleEventId', google_html_link: 'googleHtmlLink', google_read_only: 'googleReadOnly',
+    google_calendar_id: 'googleCalendarId', google_event_id: 'googleEventId', google_html_link: 'googleHtmlLink', google_read_only: 'googleReadOnly', google_etag: 'googleEtag',
   };
 
   for (const [dbKey, frontKey] of Object.entries(mappings)) {
@@ -237,15 +238,35 @@ export async function insertData(tableName: string, data: any, idempotent = fals
   if (!saved) throw new Error('Không thể xác nhận dữ liệu đã được lưu. Vui lòng thử lại.');
 }
 
-async function assertEventEditable(id: string) {
+async function eventSource(id: string) {
   const { data, error } = await supabase.from('events').select('*').eq('id', id).maybeSingle();
   if (error) throw error;
-  if (data?.google_event_id || data?.google_read_only) throw new Error('Sự kiện Google chỉ đọc. Hãy sửa hoặc xóa trong Google Calendar.');
+  return data;
+}
+
+function googleEventChanges(id: string, data: Record<string, unknown>, etag?: string | null): GoogleCalendarEventPatch {
+  const patch: GoogleCalendarEventPatch = { eventId: id, ...(etag ? { etag } : {}) };
+  if (typeof data.title === 'string') patch.title = data.title;
+  if (typeof data.description === 'string') patch.description = data.description;
+  const start = typeof data.startDate === 'string' ? data.startDate : typeof data.date === 'string' ? data.date : undefined;
+  const end = typeof data.endDate === 'string' ? data.endDate : typeof data.end_date === 'string' ? data.end_date : undefined;
+  if (start) { patch.startDate = start.split('T')[0]; if (start.includes('T')) patch.startTime = start.split('T')[1].slice(0, 5); }
+  if (end) { patch.endDate = end.split('T')[0]; if (end.includes('T')) patch.endTime = end.split('T')[1].slice(0, 5); }
+  if (typeof data.start_time === 'string') patch.startTime = data.start_time.slice(0, 5);
+  if (typeof data.end_time === 'string') patch.endTime = data.end_time.slice(0, 5);
+  if (data.start_time === null && data.end_time === null || data.allDay === true) patch.allDay = true;
+  if (data.allDay === false) patch.allDay = false;
+  if (patch.title === undefined && patch.description === undefined && patch.startDate === undefined && patch.endDate === undefined && patch.startTime === undefined && patch.endTime === undefined && patch.allDay === undefined) throw new Error('Sự kiện Google chỉ hỗ trợ sửa tiêu đề, ghi chú và thời gian từ Life OS.');
+  return patch;
 }
 
 export async function updateData(tableName: string, id: string, data: any) {
   if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
-  if (tableName === 'events') await assertEventEditable(id);
+  if (tableName === 'events') {
+    const source = await eventSource(id);
+    if (source?.google_event_id) { const { updateGoogleCalendarEvent } = await import('./google-calendar'); await updateGoogleCalendarEvent(googleEventChanges(source.google_event_id, data, source.google_etag)); return; }
+    if (source?.google_read_only) throw new Error('Không thể sửa sự kiện Google thiếu mã nguồn. Hãy đồng bộ lại lịch.');
+  }
   const dbData = toDbFormat(tableName, data);
   const { data: saved, error } = await supabase.from(tableName).update(dbData).eq('id', id).select('id').maybeSingle();
   if (error) throw error;
@@ -254,7 +275,7 @@ export async function updateData(tableName: string, id: string, data: any) {
 
 export async function deleteData(table: string, id: string): Promise<boolean> {
   if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
-  if (table === 'events') await assertEventEditable(id);
+  if (table === 'events') { const source = await eventSource(id); if (source?.google_event_id || source?.google_read_only) throw new Error('Không thể xóa sự kiện Google từ Life OS. Hãy xóa trực tiếp trong Google Calendar.'); }
   const { data: removed, error } = await supabase.from(table).delete().eq('id', id).select('id').maybeSingle();
   if (error) throw error;
   if (!removed) throw new Error('Không tìm thấy dữ liệu để xóa. Vui lòng tải lại và thử lại.');

@@ -4,13 +4,13 @@ import { GOOGLE_CALENDAR_FUTURE_DAYS, GOOGLE_CALENDAR_PAST_DAYS, type GoogleCale
 import { completeGoogleCalendar, connectGoogleCalendar, disconnectGoogleCalendar, getGoogleCalendarStatus, syncGoogleCalendar } from '../lib/google-calendar';
 import { getErrorMessage } from '../utils/errors';
 
-interface Props { userId?: string; onSynced?: () => void | Promise<unknown> }
+interface Props { userId?: string; onSynced?: () => void | Promise<unknown>; onStatusChange?: (status: GoogleCalendarStatus | null) => void }
 const buttonClass = 'inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-2 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 sm:px-3 sm:text-sm dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700';
 const primaryClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-2 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 sm:px-3 sm:text-sm';
 
 function clearCallback() { const url = new URL(window.location.href); url.searchParams.delete('google_callback'); url.searchParams.delete('google_error'); window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`); }
 
-export function GoogleCalendarSync({ userId, onSynced }: Props) {
+export function GoogleCalendarSync({ userId, onSynced, onStatusChange }: Props) {
   const [status, setStatus] = useState<GoogleCalendarStatus | null>(null);
   const [busy, setBusy] = useState<'status' | 'connect' | 'complete' | 'sync' | 'disconnect' | null>('status');
   const [error, setError] = useState('');
@@ -22,6 +22,8 @@ export function GoogleCalendarSync({ userId, onSynced }: Props) {
   const initialRun = useRef<string | null>(null);
   const isCurrent = () => active.current && currentUser.current === userId;
   const synced = useRef(onSynced); synced.current = onSynced;
+  const statusChanged = useRef(onStatusChange); statusChanged.current = onStatusChange;
+  useEffect(() => { statusChanged.current?.(status); }, [status]);
 
   const sync = async (automatic = false) => {
     if (!userId) return;
@@ -69,16 +71,18 @@ export function GoogleCalendarSync({ userId, onSynced }: Props) {
   };
 
   return <section id="google-calendar-sync" aria-label="Đồng bộ Google Calendar" className="lifeos-panel scroll-mt-24 space-y-3 p-4 sm:p-5">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white"><CalendarDays className="h-4 w-4 text-indigo-500" /> Google Calendar <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">Google → Life OS</span></h2><p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Mỗi tài khoản Life OS kết nối Google riêng. Chỉ đọc lịch chính: {GOOGLE_CALENDAR_PAST_DAYS} ngày trước–{GOOGLE_CALENDAR_FUTURE_DAYS} ngày tới; không sửa lịch Google.</p></div></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white"><CalendarDays className="h-4 w-4 text-indigo-500" /> Google Calendar <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">Google ↔ Life OS</span></h2><p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Mỗi tài khoản Life OS kết nối Google riêng. Chỉ lịch chính: {GOOGLE_CALENDAR_PAST_DAYS} ngày trước–{GOOGLE_CALENDAR_FUTURE_DAYS} ngày tới; có thể sửa sự kiện đã đồng bộ, không tự tạo hoặc xóa sự kiện trên Google.</p></div></div>
     {status?.connected && <div className="text-xs leading-5 text-slate-600 dark:text-slate-300"><div className="flex flex-wrap items-center gap-2"><p className="min-w-0 break-all font-semibold">{status.googleEmail || status.calendarName || 'Tài khoản Google'}</p><span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5" /> Đã kết nối</span></div>{status.calendarName && status.calendarName !== status.googleEmail && <p className="break-words">{status.calendarName}</p>}{status.lastSyncedAt && <p>Đồng bộ gần nhất: {new Date(status.lastSyncedAt).toLocaleString('vi-VN')}</p>}</div>}
+    {status?.connected && status.canEdit === true && <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">Đã cấp quyền sửa sự kiện Google. Mở sự kiện trong lịch để chỉnh sửa.</p>}
+    {status?.connected && status.canEdit !== true && <p role="status" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">Kết nối hiện tại chỉ có quyền đọc. Bấm “Cấp quyền sửa” để cho phép Life OS sửa sự kiện trên Google.</p>}
     {status && !status.configured && <p role="status" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">Quản trị viên cần cấu hình Google OAuth trên máy chủ trước khi có thể kết nối hoặc đồng bộ.</p>}
     {status?.lastError && !error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{status.lastError}</p>}
     {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{error}</p>}
     {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-xs text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300">{notice}</p>}
     <div className="flex flex-wrap items-center gap-2">
-      {!status?.connected && <button type="button" onClick={() => void connect()} disabled={!userId || Boolean(busy)} className={primaryClass}><Link2 className="h-4 w-4" />{busy === 'connect' ? 'Đang chuyển tới Google…' : 'Kết nối Google Calendar'}</button>}
+      {!status?.connected && <button type="button" data-google-connect="true" onClick={() => void connect()} disabled={!userId || Boolean(busy)} className={primaryClass}><Link2 className="h-4 w-4" />{busy === 'connect' ? 'Đang chuyển tới Google…' : 'Kết nối Google Calendar'}</button>}
       {!status && error && <button type="button" onClick={() => { initialRun.current = null; setStatusAttempt(value => value + 1); }} disabled={Boolean(busy)} className={buttonClass}><RefreshCw className="h-4 w-4" /> Thử lại</button>}
-      {status?.connected && <><button type="button" onClick={() => void sync()} disabled={!status.configured || Boolean(busy)} className={primaryClass}><RefreshCw className={`h-4 w-4 ${busy === 'sync' ? 'animate-spin' : ''}`} />{busy === 'sync' ? 'Đang đồng bộ…' : 'Đồng bộ ngay'}</button>{(error || status.lastError) && <button type="button" onClick={() => void connect()} disabled={!status.configured || Boolean(busy)} className={buttonClass}><Link2 className="h-4 w-4" /> Kết nối lại Google</button>}<button type="button" onClick={() => setConfirmDisconnect(true)} disabled={Boolean(busy)} className={buttonClass}><Unlink className="h-4 w-4" /> Ngắt kết nối</button></>}
+      {status?.connected && <><button type="button" onClick={() => void sync()} disabled={!status.configured || Boolean(busy)} className={primaryClass}><RefreshCw className={`h-4 w-4 ${busy === 'sync' ? 'animate-spin' : ''}`} />{busy === 'sync' ? 'Đang đồng bộ…' : 'Đồng bộ ngay'}</button>{(status.canEdit !== true || error || status.lastError) && <button type="button" data-google-reauthorize={status.canEdit !== true ? 'true' : undefined} onClick={() => void connect()} disabled={!status.configured || Boolean(busy)} className={buttonClass}><Link2 className="h-4 w-4" />{status.canEdit !== true ? 'Cấp quyền sửa' : 'Kết nối lại Google'}</button>}<button type="button" onClick={() => setConfirmDisconnect(true)} disabled={Boolean(busy)} className={buttonClass}><Unlink className="h-4 w-4" /> Ngắt kết nối</button></>}
       {busy === 'status' && <span className="text-xs text-slate-500 dark:text-slate-400">Đang kiểm tra kết nối…</span>}
       {busy === 'complete' && <span className="text-xs text-slate-500 dark:text-slate-400">Đang hoàn tất kết nối Google…</span>}
     </div>

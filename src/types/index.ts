@@ -150,6 +150,7 @@ export interface Event {
   googleEventId?: string | null;
   googleHtmlLink?: string | null;
   googleReadOnly?: boolean;
+  googleEtag?: string | null;
 }
 
 export interface Goal {

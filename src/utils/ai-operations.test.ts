@@ -57,10 +57,11 @@ describe('AI operation execution', () => {
     expect((await applyAiOperations([{ type: 'task.create', title: 'Việc' }], fresh.deps))[0].status).toBe('skipped'); expect(fresh.deps.insert).not.toHaveBeenCalled();
   });
 
-  it('does not mutate imported Google Calendar events', async () => {
+  it('previews and routes explicit Google event edits while refusing deletion', async () => {
     const { deps } = setup({ events: [{ id: 'google', title: 'Họp Google', googleEventId: 'g1' }] });
     const result = await inspectAiOperations([{ type: 'event.update', target: 'google', title: 'Đổi' }, { type: 'event.delete', target: 'google' }], deps);
-    expect(result.map(item => item.status)).toEqual(['error', 'error']); expect(result.every(item => item.message?.includes('Google'))).toBe(true); expect(deps.update).not.toHaveBeenCalled(); expect(deps.remove).not.toHaveBeenCalled();
+    expect(result.map(item => item.status)).toEqual(['ready', 'error']); expect(result[1].message).toContain('Không thể xóa sự kiện Google'); expect(deps.update).not.toHaveBeenCalled(); expect(deps.remove).not.toHaveBeenCalled();
+    const saved = await applyAiOperations([{ type: 'event.update', target: 'google', title: 'Đổi' }], deps); expect(saved[0].status).toBe('saved'); expect(deps.update).toHaveBeenCalledWith('events', 'google', { title: 'Đổi' });
   });
 
   it('blocks bulk deletion while allowing a single explicitly selected deletion', async () => {

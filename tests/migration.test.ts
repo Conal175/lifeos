@@ -11,6 +11,7 @@ const migration = readFileSync(resolve('supabase/migrations/20261221000000_phase
 const backupMigration = readFileSync(resolve('supabase/migrations/20261221010000_phase2_backup.sql'), 'utf8');
 const eventLinkMigration = readFileSync(resolve('supabase/migrations/20261221020000_phase3_ai_event_links.sql'), 'utf8');
 const googleCalendarMigration = readFileSync(resolve('supabase/migrations/20261221030000_phase4_google_calendar.sql'), 'utf8');
+const googleCalendarEditMigration = readFileSync(resolve('supabase/migrations/20261221040000_phase5_google_calendar_edit.sql'), 'utf8');
 let db: PGlite;
 
 async function scalar(sql: string, params: unknown[] = []) {
@@ -47,17 +48,20 @@ beforeAll(async () => {
   await db.exec(backupMigration);
   await db.exec(eventLinkMigration);
   await db.exec(eventLinkMigration);
-  await db.exec('DROP TABLE public.google_calendar_connections; ALTER TABLE public.events DROP COLUMN google_calendar_id, DROP COLUMN google_event_id, DROP COLUMN google_html_link, DROP COLUMN google_read_only;');
+  await db.exec('DROP TABLE public.google_calendar_connections; ALTER TABLE public.events DROP COLUMN google_calendar_id, DROP COLUMN google_event_id, DROP COLUMN google_html_link, DROP COLUMN google_read_only, DROP COLUMN google_etag;');
   await db.exec(googleCalendarMigration);
   await db.exec(googleCalendarMigration);
+  await db.exec(googleCalendarEditMigration);
+  await db.exec(googleCalendarEditMigration);
   await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
 });
 
 afterAll(async () => { await db?.close(); });
 
 describe('phase 4 Google Calendar migration', () => {
-  it('adds read-only event metadata and an owner-only connection table', async () => {
-    expect(await scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='events' AND column_name IN ('google_calendar_id','google_event_id','google_html_link','google_read_only')")).toBe(4);
+  it('adds imported event metadata, edit capability tracking and an owner-only connection table', async () => {
+    expect(await scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='events' AND column_name IN ('google_calendar_id','google_event_id','google_html_link','google_read_only','google_etag')")).toBe(5);
+    expect(await scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='google_calendar_connections' AND column_name='granted_scopes'")).toBe(1);
     expect(await scalar("SELECT relrowsecurity FROM pg_class WHERE oid='public.google_calendar_connections'::regclass")).toBe(true);
     expect(await scalar("SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='google_calendar_connections' AND qual LIKE '%auth.uid()%user_id%'")).toBe(1);
   });
@@ -80,9 +84,17 @@ describe('phase 4 Google Calendar migration', () => {
     await db.query("DELETE FROM public.events WHERE id IN ('collision','source')");
   });
 
-  it('excludes imported Google events from backups so they cannot be copied to another account', async () => {
-    await db.query("DELETE FROM public.events WHERE id IN ('local','google')"); await db.query(`INSERT INTO public.events(id,user_id,title,date) VALUES ('local',$1,'Local','2026-12-21')`, [user]); await db.query(`INSERT INTO public.events(id,user_id,title,date,google_calendar_id,google_event_id,google_read_only) VALUES ('google',$1,'Google','2026-12-21','calendar','event',true)`, [user]);
-    const backup = await scalar('SELECT public.lifeos_export_backup()'); const data = typeof backup === 'string' ? JSON.parse(backup) : backup; expect(data.data.events.map((row: any) => row.id)).toEqual(['local']); expect(data.data.events[0]).not.toHaveProperty('google_event_id'); await db.query("DELETE FROM public.events WHERE id IN ('local','google')");
+  it('excludes imported Google events and ETags from backups so they cannot be copied to another account', async () => {
+    await db.query("DELETE FROM public.events WHERE id IN ('local','google')"); await db.query(`INSERT INTO public.events(id,user_id,title,date) VALUES ('local',$1,'Local','2026-12-21')`, [user]); await db.query(`INSERT INTO public.events(id,user_id,title,date,google_calendar_id,google_event_id,google_read_only,google_etag) VALUES ('google',$1,'Google','2026-12-21','calendar','event',true,'v1')`, [user]);
+    const backup = await scalar('SELECT public.lifeos_export_backup()'); const data = typeof backup === 'string' ? JSON.parse(backup) : backup; expect(data.data.events.map((row: any) => row.id)).toEqual(['local']); expect(data.data.events[0]).not.toHaveProperty('google_event_id'); expect(data.data.events[0]).not.toHaveProperty('google_etag'); await db.query("DELETE FROM public.events WHERE id IN ('local','google')");
+  });
+
+  it('allows editing imported fields while keeping provenance and local ETags protected', async () => {
+    await db.query(`INSERT INTO public.events(id,user_id,title,date,google_calendar_id,google_event_id,google_read_only,google_etag) VALUES ('editable',$1,'Google','2026-12-21','calendar','event',true,'v1')`, [user]);
+    await db.query("UPDATE public.events SET title='Đã sửa',google_etag='v2' WHERE id='editable'"); expect(await scalar("SELECT title FROM public.events WHERE id='editable'")).toBe('Đã sửa');
+    await expect(db.query("UPDATE public.events SET google_calendar_id='other' WHERE id='editable'")).rejects.toThrow('nguồn');
+    await expect(db.query(`INSERT INTO public.events(id,user_id,title,date,google_etag) VALUES ('invalid',$1,'Local','2026-12-21','v1')`, [user])).rejects.toThrow('mã nguồn');
+    await db.query("DELETE FROM public.events WHERE id='editable'");
   });
 });
 

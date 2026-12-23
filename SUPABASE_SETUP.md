@@ -30,8 +30,9 @@ Life OS hỗ trợ 2 chế độ lưu trữ:
 5. Chạy `supabase/migrations/20261221010000_phase2_backup.sql` sau migration đợt 1 để bật xuất/nhập JSON trên Supabase. Nếu đã áp dụng trước đây, có thể chạy lại để loại quyền AI khỏi bản xuất.
 6. Chạy `supabase/migrations/20261221020000_phase3_ai_event_links.sql` nếu database cũ chưa có cột liên kết công việc trong Lịch; migration này an toàn khi chạy lại.
 7. Chạy `supabase/migrations/20261221030000_phase4_google_calendar.sql` để bật kết nối Google Calendar theo từng tài khoản; migration này an toàn khi chạy lại.
-8. Click **"Run"** (hoặc Ctrl+Enter) cho từng file và đợi "Success".
-9. Không chạy migration trực tiếp trên dữ liệu thật trước khi có bản sao lưu; nên kiểm tra trên project thử trước.
+8. Chạy `supabase/migrations/20261221040000_phase5_google_calendar_edit.sql` sau đợt 4 để lưu quyền sửa và phiên bản sự kiện Google; migration này an toàn khi chạy lại. Kết nối cũ vẫn chỉ đọc cho đến khi người dùng cấp quyền lại.
+9. Click **"Run"** (hoặc Ctrl+Enter) cho từng file và đợi "Success".
+10. Không chạy migration trực tiếp trên dữ liệu thật trước khi có bản sao lưu; nên kiểm tra trên project thử trước.
 
 ### Bước 3: Lấy API Keys
 
@@ -63,15 +64,16 @@ npm run dev
 - Thiết lập `VITE_SUPABASE_URL` và `VITE_SUPABASE_ANON_KEY` trong Vercel cho môi trường production/preview. Chỉ dùng anon/public key; không dùng service-role key trong frontend.
 - `vercel.json` đã cấu hình fallback cho các route SPA và header bảo mật cơ bản. Favicon và metadata được build cùng ứng dụng.
 - Nếu bật xác nhận email hoặc dùng **Quên mật khẩu?**, thêm URL production `/auth?reset=1` (và URL preview tương ứng nếu cần) vào Redirect URL của Supabase; Site URL vẫn là domain production. Email đặt lại mở trang đổi mật khẩu, không tự đăng nhập bằng mật khẩu mới.
-- Migration đợt 1, 2, 3 và 4 không được tự động chạy khi deploy frontend. Hãy kiểm tra và áp dụng riêng theo quy trình đã được phê duyệt trước khi dùng lịch sử quỹ/nợ, xuất/nhập JSON, liên kết công việc–lịch hoặc Google Calendar trên database cũ.
+- Migration đợt 1–5 không được tự động chạy khi deploy frontend. Hãy kiểm tra và áp dụng riêng theo quy trình đã được phê duyệt trước khi dùng lịch sử quỹ/nợ, xuất/nhập JSON, liên kết công việc–lịch hoặc Google Calendar trên database cũ.
 
 ## 📅 Google Calendar theo từng tài khoản (tùy chọn)
 
 - Tích hợp chạy trực tiếp trong Life OS, không dùng connector Google Calendar của Arena. Mỗi tài khoản Life OS tự bấm **Kết nối Google Calendar** trong trang **Lịch** và chọn tài khoản Google riêng. OAuth dùng PKCE và state cookie ngắn hạn; token được mã hóa AES-256-GCM ở máy chủ và lưu theo `user_id` với RLS. API không trả token về trình duyệt.
 - Tạo OAuth client loại **Web application** trong Google Cloud Console, bật Google Calendar API và thêm đúng URI callback: `https://<domain>/api/google-calendar/callback` (local: `http://localhost:5173/api/google-calendar/callback`). Nếu dùng preview, thêm URI preview tương ứng. Chỉ cần một OAuth client cho ứng dụng; không cần mỗi người dùng tạo client riêng.
 - Đặt các biến server-only `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET`, `GOOGLE_CALENDAR_REDIRECT_URI` và `GOOGLE_CALENDAR_ENCRYPTION_KEY` trong Vercel hoặc `.env.local`. Tạo khóa mã hóa ngẫu nhiên bằng `openssl rand -hex 32`; không dùng tiền tố `VITE_`, không đưa secret vào chat hoặc mã nguồn. Không cần service-role key: API xác thực phiên Supabase và dùng RLS của chính tài khoản đó.
-- Mặc định chỉ đọc **lịch chính** của tài khoản Google, đồng bộ 90 ngày trước đến 365 ngày tới; tự đồng bộ khi mở trang Lịch và có nút **Đồng bộ ngay**. Giờ sự kiện có thời gian được hiển thị theo múi giờ Việt Nam (Asia/Ho_Chi_Minh), giống lịch Life OS. Sự kiện Google chỉ đọc trong Life OS; sửa/xóa trên Google rồi đồng bộ lại. Ngắt kết nối gỡ bản sao sự kiện Google khỏi Life OS, không xóa lịch Google hoặc sự kiện Life OS tự tạo. Sự kiện Google không được đưa vào bản sao lưu.
-- Nếu chưa cấu hình OAuth, trang Lịch vẫn hoạt động và hiển thị trạng thái chưa cấu hình. Nếu token bị thu hồi hoặc hết quyền, người dùng kết nối lại; tài khoản Life OS khác không bị ảnh hưởng.
+- Chỉ đồng bộ **lịch chính** của tài khoản Google, 90 ngày trước đến 365 ngày tới; tự đồng bộ khi mở trang Lịch và có nút **Đồng bộ ngay**. Giờ sự kiện có thời gian được hiển thị và sửa theo múi giờ Việt Nam (Asia/Ho_Chi_Minh), giống lịch Life OS. OAuth yêu cầu `openid`, `email`, `https://www.googleapis.com/auth/calendar.readonly` (đọc thông tin lịch chính) và `https://www.googleapis.com/auth/calendar.events` (sửa sự kiện). Trong Google Auth Platform → Data Access, thêm scope **View and edit events on all your calendars** (`.../calendar.events`); nếu không thấy tên, nhập đúng URL đầy đủ. Không cần scope `.../auth/calendar` đầy đủ. Life OS chỉ truy cập lịch chính và không tự tạo hoặc xóa sự kiện trên Google.
+- Mở sự kiện Google trong Lịch → **Sửa sự kiện** để đổi tiêu đề, ghi chú, ngày/giờ hoặc cả ngày. Nếu sự kiện lặp, chỉ sửa lần được chọn; màu và chu kỳ giữ nguyên. Việc xóa vẫn thực hiện trực tiếp trong Google. Cập nhật chỉ gửi các trường thay đổi, giữ nguyên các trường Google khác; không tự gửi thông báo cho khách từ Life OS. Nếu Google đã thay đổi sự kiện từ nơi khác, Life OS báo xung đột để bạn đồng bộ và mở lại bản mới nhất.
+- Kết nối cũ chỉ có quyền đọc cho đến khi người dùng bấm **Cấp quyền sửa** và đồng ý quyền sửa trên Google; không cần ngắt kết nối hoặc xóa dữ liệu. Nếu chưa cấu hình OAuth, trang Lịch vẫn hoạt động và hiển thị trạng thái chưa cấu hình. Nếu token bị thu hồi hoặc hết quyền, người dùng kết nối lại; tài khoản Life OS khác không bị ảnh hưởng. Ngắt kết nối gỡ bản sao sự kiện Google khỏi Life OS, không xóa lịch Google hoặc sự kiện Life OS tự tạo. Sự kiện Google không được đưa vào bản sao lưu.
 
 ## 🤖 Trợ lý AI Gemini (tùy chọn)
 

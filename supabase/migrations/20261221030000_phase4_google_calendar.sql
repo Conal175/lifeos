@@ -60,7 +60,7 @@ DECLARE result jsonb; BEGIN
     RAISE EXCEPTION 'Bảng sao lưu không hợp lệ.';
   END IF;
   IF p_table = 'events' THEN
-    EXECUTE 'SELECT coalesce(jsonb_agg(to_jsonb(t) - ''user_id'' - ''google_calendar_id'' - ''google_event_id'' - ''google_html_link'' - ''google_read_only'' ORDER BY t.id), ''[]''::jsonb) FROM public.events t WHERE t.user_id = $1 AND NULLIF(t.google_event_id, '''') IS NULL' INTO result USING p_user_id;
+    EXECUTE 'SELECT coalesce(jsonb_agg(to_jsonb(t) - ''user_id'' - ''google_calendar_id'' - ''google_event_id'' - ''google_html_link'' - ''google_read_only'' - ''google_etag'' ORDER BY t.id), ''[]''::jsonb) FROM public.events t WHERE t.user_id = $1 AND NULLIF(t.google_event_id, '''') IS NULL' INTO result USING p_user_id;
   ELSE
     EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(t) - ''user_id'' ORDER BY t.id), ''[]''::jsonb) FROM public.%I t WHERE t.user_id = $1', p_table) INTO result USING p_user_id;
   END IF;

@@ -57,7 +57,7 @@ describe('Life OS backup parsing', () => {
   });
 
   it('does not import Google-derived event copies into another account', () => {
-    const result = parseBackup(backup({ events: [{ id: 'local', title: 'Local', date: '2026-12-21' }, { id: 'google', title: 'Google', date: '2026-12-21', google_event_id: 'event' }] }));
+    const result = parseBackup(backup({ events: [{ id: 'local', title: 'Local', date: '2026-12-21' }, { id: 'google', title: 'Google', date: '2026-12-21', google_event_id: 'event' }, { id: 'etag', title: 'ETag', date: '2026-12-21', googleEtag: 'v1' }] }));
     expect(result.backup.data.events?.map(row => row.id)).toEqual(['local']); expect(result.warnings.some(warning => warning.includes('sự kiện Google'))).toBe(true);
   });
 

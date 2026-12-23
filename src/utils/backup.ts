@@ -248,7 +248,7 @@ export function parseBackup(text: string): ParsedBackup {
     if (data[table] === undefined) continue;
     if (!Array.isArray(data[table])) return fail(`${BACKUP_LABELS[table]} phải là danh sách.`);
     const rawRows = data[table] as unknown[];
-    const rows = table === 'events' ? rawRows.filter(row => !isObject(row) || !(row.google_event_id || row.googleEventId || row.google_calendar_id || row.googleCalendarId || row.google_read_only === true || row.googleReadOnly === true)) : rawRows;
+    const rows = table === 'events' ? rawRows.filter(row => !isObject(row) || !(row.google_event_id || row.googleEventId || row.google_calendar_id || row.googleCalendarId || row.google_read_only === true || row.googleReadOnly === true || row.google_etag || row.googleEtag)) : rawRows;
     if (rows.length !== rawRows.length) warnings.push(`Đã bỏ qua ${rawRows.length - rows.length} sự kiện Google; hãy đồng bộ lại trong tài khoản hiện tại.`);
     const ids = new Set<string>();
     normalized[table] = rows.map(rawRow => {
