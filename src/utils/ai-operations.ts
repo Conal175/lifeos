@@ -190,7 +190,7 @@ async function run(operations: AiOperation[], deps: AiOperationDependencies, sav
       if (module === 'transaction' && current && (verb === 'update' || verb === 'delete') && isLinkedTransaction(current)) failed('Giao dịch liên kết phải được chỉnh sửa hoặc hoàn tác từ quỹ/nợ tương ứng.');
       const googleEvent = module === 'event' && Boolean(current?.googleEventId || current?.google_event_id || current?.googleReadOnly || current?.google_read_only);
       if (googleEvent && verb === 'delete') failed('Không thể xóa sự kiện Google từ Life OS. Hãy xóa trực tiếp trong Google Calendar.');
-      if (googleEvent && verb === 'update' && operation.taskRef) failed('Không thể liên kết công việc với sự kiện Google từ chat. Hãy sửa tiêu đề, ghi chú hoặc thời gian.');
+      if (googleEvent && verb === 'update') failed('Trợ lý AI không sửa sự kiện Google. Hãy mở trang Lịch của Life OS hoặc Google Calendar để chỉnh sửa.');
       if (module === 'event' && current?.recurring && ((verb === 'update' && (operation.date || operation.start || operation.end || operation.allDay !== undefined)) || verb === 'delete')) failed('Không dời hoặc xóa chuỗi lặp từ chat; hãy mở Lịch để chọn phạm vi sửa.');
       if (verb === 'create') {
         const existing = duplicate(list, operation);
