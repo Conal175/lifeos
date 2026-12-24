@@ -181,7 +181,7 @@ export interface Goal {
   title: string;
   category: string;
   milestones: Milestone[];
-  deadline: string;
+  deadline: string | null;
 }
 
 export interface Milestone {

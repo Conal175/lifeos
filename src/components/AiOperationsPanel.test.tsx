@@ -29,6 +29,13 @@ describe('AI operation preview', () => {
     expect(applied).toHaveBeenCalledWith([{ type: 'task.create', title: 'Báo cáo cuối', steps: ['Thu thập'], dueDate: day }, { type: 'event.create', title: 'Viết báo cáo', taskRef: 'Báo cáo cuối', date: day, start: '09:00', end: '10:00' }]); expect(outcomes).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ status: 'saved' }), expect.objectContaining({ status: 'saved' })]));
   });
 
+  it('links habit and activity operations to the same unified daily section', async () => {
+    page([{ type: 'habit.create', name: 'Dậy sớm' }, { type: 'activity.create', name: 'Chạy bộ', unit: 'km', targetPerDay: 5 }]);
+    await waitFor(() => expect(save().disabled).toBe(false)); fireEvent.click(save());
+    expect(await screen.findByText(/Đã lưu 2 thao tác/)).toBeTruthy();
+    const links = screen.getAllByRole('link', { name: 'Mở theo dõi hằng ngày' }); expect(links).toHaveLength(2); expect(links.every(link => link.getAttribute('href') === '/self-development?tab=daily')).toBe(true);
+  });
+
   it('shows retired Notes as unsupported and does not fetch or write them', async () => {
     page([{ type: 'note.create', title: 'Ghi chú cũ' }]);
     await waitFor(() => expect(screen.queryByText(/Đang kiểm tra dữ liệu/)).toBeNull());
