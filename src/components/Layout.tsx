@@ -6,7 +6,7 @@ import { Notification } from '../types';         // <-- ĐÃ THÊM KIỂU DỮ L
 import { DataFeedback } from './DataFeedback';
 import {
   LayoutDashboard, Wallet, CheckSquare,
-  BookOpen, FileBarChart, Settings, Bell,
+  BookOpen, Settings, Bell,
   Menu, X, LogOut, User, Moon, Sun, Globe,
   ChevronDown, ChevronRight, Sparkles, Bot, Settings2, Plus, CalendarDays, MoreHorizontal
 } from 'lucide-react';
@@ -54,7 +54,6 @@ const standaloneItems = [
 
 const standaloneItems2 = [
   { label: 'Phát triển bản thân', path: '/self-development', icon: Sparkles, emoji: '🌱' },
-  { label: 'Báo cáo', path: '/reports', icon: FileBarChart, emoji: '📈' },
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {

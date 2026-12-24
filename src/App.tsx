@@ -13,7 +13,7 @@ import { LegacySavingsRedirect, SavingsInvestments } from './pages/SavingsInvest
 import { Tasks } from './pages/Tasks';
 import { CalendarPage } from './pages/Calendar';
 import { JournalPage } from './pages/Journal';
-import { Reports } from './pages/Reports';
+import { LegacyReportsRedirect } from './pages/Reports';
 import { Settings } from './pages/Settings';
 import { SelfDevelopment } from './pages/SelfDevelopment';
 
@@ -90,7 +90,7 @@ function AppRoutes() {
       <Route path="/notes" element={<Navigate to="/journal" replace />} />
       <Route path="/journal" element={<ProtectedRoute><JournalPage /></ProtectedRoute>} />
       <Route path="/self-development" element={<ProtectedRoute><SelfDevelopment /></ProtectedRoute>} />
-      <Route path="/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />
+      <Route path="/reports" element={<ProtectedRoute><LegacyReportsRedirect /></ProtectedRoute>} />
       <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
       <Route path="*" element={<Navigate to={isAuthenticated ? "/dashboard" : "/auth"} replace />} />
     </Routes>
