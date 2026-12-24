@@ -13,7 +13,8 @@ import { aiOperationTable, type AiOperationOutcome } from '../utils/ai-operation
 
 const historyStatus = { proposed: 'Đề xuất', dismissed: 'Đã bỏ qua', ready: 'Sẵn sàng', saved: 'Đã lưu', skipped: 'Đã có', error: 'Lỗi', permission: 'Thiếu quyền' };
 const prompts = [
-  { icon: ListChecks, title: 'Lập kế hoạch hôm nay', text: 'Giúp tôi chọn 3 việc quan trọng nhất hôm nay, chia bước nhỏ và đề xuất lịch; cho tôi xem trước khi lưu.' },
+  { icon: ListChecks, title: 'Lập kế hoạch hôm nay', text: 'Giúp tôi chọn 3 việc quan trọng nhất hôm nay, chia bước nhỏ và đề xuất công việc để tôi xác nhận và lưu.' },
+  { icon: ListChecks, title: 'Tạo công việc từ kế hoạch', text: 'Hãy biến kế hoạch chúng ta vừa trao đổi thành các công việc cụ thể, có bước nhỏ; cho tôi xem trước để xác nhận trước khi lưu.' },
   { icon: Wallet, title: 'Quản lý chi tiêu', text: 'Gợi ý cách theo dõi chi tiêu tháng này và đặt ngân sách hợp lý. Hãy hỏi tôi các số liệu cần thiết.' },
   { icon: Target, title: 'Chia nhỏ mục tiêu', text: 'Giúp tôi chia một mục tiêu lớn thành các bước nhỏ có thể làm trong 4 tuần.' },
   { icon: FileText, title: 'Cải thiện nội dung', text: 'Giúp tôi làm rõ và cải thiện nội dung tôi sẽ nhập, giữ đúng ý chính.' },
@@ -76,7 +77,7 @@ export function Assistant() {
     try {
       const effectivePreferences = modelOverride ? { ...(preferences || normalizeAiPreferences(undefined)), model: modelOverride, thinking: 'auto' as const } : preferences;
       const latest = history[history.length - 1]?.content || '';
-      const mode = wantsAiOperations(latest);
+      const mode = wantsAiOperations(latest, history.slice(0, -1));
       const options = mode || personalEnabled ? { ...(personalEnabled ? { includePersonalData: true, onContext: (summary: NonNullable<typeof contextSummary>) => updateSession(state => isCurrent(state) ? { ...state, contextSummary: summary } : state) } : {}), ...(mode ? { operations: true, onOperations: (items: AiOperation[]) => {
         updateSession(state => {
           if (!isCurrent(state)) return state;
@@ -126,7 +127,7 @@ export function Assistant() {
           <div>
             <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-semibold tracking-wide"><Sparkles className="h-3.5 w-3.5" /> TRỢ LÝ CÁ NHÂN</span>
             <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">Một ý tưởng tốt bắt đầu từ một câu hỏi.</h1>
-            <p className="mt-1 max-w-2xl text-sm text-indigo-100">Lập kế hoạch, sắp xếp công việc và yêu cầu AI đề xuất thao tác để bạn xác nhận. {personalEnabled ? 'Bạn đã cho phép AI đọc dữ liệu Life OS để cá nhân hóa kế hoạch.' : 'AI chỉ nhận nội dung bạn chủ động nhập khi chưa bật quyền đọc dữ liệu.'}</p>
+            <p className="mt-1 max-w-2xl text-sm text-indigo-100">Khi AI lập kế hoạch, bạn có thể chọn công việc để lưu vào Life OS sau khi xác nhận. {personalEnabled ? 'Bạn đã cho phép AI đọc dữ liệu Life OS để cá nhân hóa kế hoạch.' : 'AI chỉ nhận nội dung bạn chủ động nhập khi chưa bật quyền đọc dữ liệu.'}</p>
           </div>
           <div className="flex flex-col gap-2 self-start sm:items-end"><div className="flex flex-wrap gap-2"><button type="button" onClick={reset} className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-sm font-semibold backdrop-blur hover:bg-white/20 disabled:opacity-50"><Plus className="h-4 w-4" /> Cuộc trò chuyện mới</button>{access === 'off' && <button type="button" onClick={enablePersonalData} disabled={!user || consentBusy} className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"><ShieldCheck className="h-4 w-4" />{consentBusy ? 'Đang lưu quyền…' : 'Cho phép AI đọc dữ liệu'}</button>}</div>{consentError && <p role="alert" className="max-w-xs text-xs text-rose-100">{consentError}</p>}</div>
         </div>
@@ -155,7 +156,7 @@ export function Assistant() {
               <textarea ref={inputRef} value={input} onChange={event => updateSession({ input: event.target.value })} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit(); } }} placeholder="Nhập câu hỏi hoặc ý tưởng…" aria-label="Tin nhắn cho trợ lý AI" rows={2} className="min-h-12 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 dark:text-white" />
               <button type="submit" aria-label="Gửi tin nhắn" disabled={loading || !input.trim() || status === 'missing'} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"><Send className="h-4 w-4" /></button>
             </div>
-            <p className="mt-2 text-center text-xs text-slate-500 dark:text-slate-400">Enter để gửi • Shift + Enter để xuống dòng • Thao tác chỉ lưu sau khi bạn xác nhận.</p>
+            <p className="mt-2 text-center text-xs text-slate-500 dark:text-slate-400">Enter để gửi • Shift + Enter để xuống dòng • Công việc AI đề xuất chỉ lưu sau khi bạn xác nhận.</p>
           </form>
         </section>
         {operations.length > 0 && <AiOperationsPanel key={`${conversationId}-${operationVersion}`} operations={operations} user={user} updateUser={updateUser} onDismiss={dismissOperations} onApplied={invalidateOperations} onOutcomes={recordOutcomes} sessionState={panel} onSessionChange={updatePanel} />}

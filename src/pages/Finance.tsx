@@ -1,9 +1,9 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { useTableData } from '../hooks/useData';
 import { Transaction, Budget } from '../types';
 import { Plus, Search, Trash2, Edit2, X, Filter } from 'lucide-react';
-import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, isWithinInterval, parseISO } from 'date-fns';
+import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, parseISO } from 'date-fns';
 import { DataFeedback } from '../components/DataFeedback';
 import { AiActionPanel, type AiApplySelection } from '../components/AiActionPanel';
 import { calendarDate, getLocalDateString, parseLocalDate, todayDate } from '../utils/date';
@@ -13,24 +13,17 @@ type DateFilterType = 'all' | 'today' | 'week' | 'month' | 'year' | 'custom';
 
 export function Finance() {
   const { user } = useApp();
-  const { data: transactions = [], isLoading: loadT, addRecord, updateRecord, deleteRecord, error: transactionError, mutationError, isSaving, refetch } = useTableData<Transaction>('transactions', 'date', 60);
+  const { data: transactions = [], isLoading: loadT, addRecord, updateRecord, deleteRecord, error: transactionError, mutationError, isSaving, refetch } = useTableData<Transaction>('transactions');
   const { data: budgets = [], isLoading: loadB, error: budgetError, refetch: refetchBudgets } = useTableData<Budget>('budgets');
   const [validationError, setValidationError] = useState('');
-  
   const isLoading = loadT || loadB;
 
-  // ĐÃ SỬA CHUẨN 100%: Quét toàn bộ Ngân sách và xóa sạch các danh mục mẫu (như Lương, Ăn uống)
   const categories = useMemo(() => {
-    // Lấy danh sách tên Ngân sách (ưu tiên category, nếu không có thì lấy name)
     const budgetCategories = budgets.map(b => b.category || b.name).filter(Boolean);
-    const uniqueCategories = Array.from(new Set(budgetCategories));
-    
-    // Nếu chưa tạo Ngân sách nào, tự động tạo 1 mục tên là "Chưa phân loại"
-    if (uniqueCategories.length === 0) {
-      return ['Chưa phân loại'];
-    }
-    return uniqueCategories;
-  }, [budgets]);
+    const historical = transactions.map(transaction => transaction.category).filter(Boolean);
+    const base = budgetCategories.length ? budgetCategories : ['Chưa phân loại'];
+    return Array.from(new Set([...base, ...historical, 'Lãi ngân hàng']));
+  }, [budgets, transactions]);
 
   const [showModal, setShowModal] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<string | null>(null);
@@ -44,6 +37,8 @@ export function Finance() {
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [sortBy, setSortBy] = useState<'date' | 'amount'>('date');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
 
   const [formData, setFormData] = useState({
     type: 'expense' as 'income' | 'expense' | 'transfer',
@@ -57,14 +52,14 @@ export function Finance() {
     return Array.from(tagSet);
   }, [transactions]);
 
-  const getDateRange = (filterType: DateFilterType): { start: Date; end: Date } | null => {
+  const getDateRange = (filterType: DateFilterType): { start?: Date; end?: Date } | null => {
     const now = todayDate();
     switch (filterType) {
       case 'today': return { start: startOfDay(now), end: endOfDay(now) };
       case 'week': return { start: startOfWeek(now, { weekStartsOn: 1 }), end: endOfWeek(now, { weekStartsOn: 1 }) };
       case 'month': return { start: startOfMonth(now), end: endOfMonth(now) };
       case 'year': return { start: startOfYear(now), end: endOfYear(now) };
-      case 'custom': return (customDateFrom && customDateTo) ? { start: startOfDay(parseISO(customDateFrom)), end: endOfDay(parseISO(customDateTo)) } : null;
+      case 'custom': return customDateFrom || customDateTo ? { ...(customDateFrom ? { start: startOfDay(parseISO(customDateFrom)) } : {}), ...(customDateTo ? { end: endOfDay(parseISO(customDateTo)) } : {}) } : null;
       default: return null;
     }
   };
@@ -72,23 +67,30 @@ export function Finance() {
   const filteredTransactions = useMemo(() => {
     let result = transactions;
     if (typeFilter !== 'all') result = result.filter(t => t.type === typeFilter);
-    if (searchTerm) {
-      const term = searchTerm.toLowerCase();
-      result = result.filter(t => t.description?.toLowerCase().includes(term) || t.category.toLowerCase().includes(term) || t.tags?.some(tag => tag.toLowerCase().includes(term)));
+    if (searchTerm.trim()) {
+      const fold = (value: string) => value.toLocaleLowerCase('vi').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+      const term = fold(searchTerm.trim());
+      result = result.filter(t => fold(t.description || '').includes(term) || fold(t.category).includes(term) || fold(String(t.amount)).includes(term) || t.tags?.some(tag => fold(tag).includes(term)));
     }
     const dateRange = getDateRange(dateFilter);
-    if (dateRange) result = result.filter(t => isWithinInterval(parseLocalDate(t.date), dateRange));
+    if (dateFilter === 'custom' && (!dateRange || customDateFrom && customDateTo && customDateFrom > customDateTo)) return [];
+    if (dateRange) result = result.filter(t => { const date = parseLocalDate(t.date); return (!dateRange.start || date >= dateRange.start) && (!dateRange.end || date <= dateRange.end); });
     if (selectedCategories.length > 0) result = result.filter(t => selectedCategories.includes(t.category));
     if (selectedTags.length > 0) result = result.filter(t => t.tags?.some(tag => selectedTags.includes(tag)));
     
     return [...result].sort((a, b) => {
       const comparison = sortBy === 'date' ? parseLocalDate(a.date).getTime() - parseLocalDate(b.date).getTime() : a.amount - b.amount;
-      return sortOrder === 'desc' ? -comparison : comparison;
+      return comparison ? (sortOrder === 'desc' ? -comparison : comparison) : a.id.localeCompare(b.id);
     });
   }, [transactions, typeFilter, searchTerm, dateFilter, customDateFrom, customDateTo, selectedCategories, selectedTags, sortBy, sortOrder]);
 
-  const { net: filteredBalance, income: totalIncome, expense: totalExpense } = summarizeTransactions(filteredTransactions);
+  const { net: filteredBalance, income: totalIncome, expense: totalExpense, transfer: totalTransfer } = summarizeTransactions(filteredTransactions);
   const unavailable = Boolean(transactionError && transactions.length === 0);
+  const totalPages = Math.max(1, Math.ceil(filteredTransactions.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const visibleTransactions = filteredTransactions.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const invalidDateRange = dateFilter === 'custom' && Boolean(customDateFrom && customDateTo && customDateFrom > customDateTo);
+  useEffect(() => { setPage(1); }, [typeFilter, searchTerm, dateFilter, customDateFrom, customDateTo, selectedCategories, selectedTags, sortBy, sortOrder]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -140,13 +142,13 @@ export function Finance() {
         </button>
       </div>
 
-      <AiActionPanel actions={['finance_explain']} title="AI giải thích thu – chi" description="Chọn dữ liệu bạn muốn gửi. AI chỉ giải thích; không tự sửa giao dịch hay thanh toán." optionLabel="Chọn phạm vi hoặc giao dịch (tối đa 20 mục)" options={[{ id: 'totals', label: 'Tổng thu/chi theo bộ lọc', value: `Tổng thu ${totalIncome} ₫; tổng chi ${totalExpense} ₫; chênh lệch ${filteredBalance} ₫; ${filteredTransactions.length} giao dịch trong 60 ngày theo bộ lọc.` }, ...filteredTransactions.slice(0, 19).map(transaction => ({ id: transaction.id, label: `${transaction.category} · ${transaction.amount.toLocaleString('vi-VN')} ₫`, value: `${transaction.type}; ${transaction.amount} ₫; ${transaction.category}; ${transaction.date}${transaction.description ? `; ${transaction.description.slice(0, 180)}` : ''}` }))]} />
+      <AiActionPanel actions={['finance_explain']} title="AI giải thích thu – chi" description="Chọn dữ liệu bạn muốn gửi. AI chỉ giải thích; không tự sửa giao dịch hay thanh toán." optionLabel="Chọn phạm vi hoặc giao dịch (tối đa 20 mục)" options={[{ id: 'totals', label: 'Tổng thu/chi theo bộ lọc', value: `Tổng thu ${totalIncome} ₫; tổng chi ${totalExpense} ₫; chênh lệch ${filteredBalance} ₫; ${filteredTransactions.length} giao dịch theo bộ lọc; chuyển tiền nội bộ ${totalTransfer} ₫ không tính vào thu/chi.` }, ...filteredTransactions.slice(0, 19).map(transaction => ({ id: transaction.id, label: `${transaction.category} · ${transaction.amount.toLocaleString('vi-VN')} ₫`, value: `${transaction.type}; ${transaction.amount} ₫; ${transaction.category}; ${transaction.date}${transaction.description ? `; ${transaction.description.slice(0, 180)}` : ''}` }))]} />
 
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-gray-800 rounded-2xl p-5 shadow-sm border dark:border-gray-700">
           <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">Thu – chi trong kỳ (theo lọc)</p>
-          <p className="text-xs text-gray-500 mb-1">Chỉ giao dịch trong 60 ngày; không có số dư đầu kỳ/tài khoản.</p>
+          <p className="text-xs text-gray-500 mb-1">Toàn bộ lịch sử; không có số dư đầu kỳ/tài khoản.</p>
           <p className={`text-2xl font-bold ${filteredBalance >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>{unavailable ? '—' : `${filteredBalance >= 0 ? '+' : ''}${filteredBalance.toLocaleString('vi-VN')} ₫`}</p>
         </div>
         <div className="bg-white dark:bg-gray-800 rounded-2xl p-5 shadow-sm border dark:border-gray-700">
@@ -156,6 +158,11 @@ export function Finance() {
         <div className="bg-white dark:bg-gray-800 rounded-2xl p-5 shadow-sm border dark:border-gray-700">
           <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">Tổng chi</p>
           <p className="text-2xl font-bold text-red-600 dark:text-red-400">{unavailable ? '—' : `-${totalExpense.toLocaleString('vi-VN')} ₫`}</p>
+        </div>
+        <div className="bg-white dark:bg-gray-800 rounded-2xl p-5 shadow-sm border dark:border-gray-700">
+          <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">Chuyển tiền nội bộ</p>
+          <p className="text-2xl font-bold text-blue-600 dark:text-blue-400">{unavailable ? '—' : `${totalTransfer.toLocaleString('vi-VN')} ₫`}</p>
+          <p className="text-xs text-gray-500 mt-1">Không tính vào thu/chi.</p>
         </div>
       </div>
 
@@ -178,6 +185,8 @@ export function Finance() {
         <select aria-label="Thẻ" value={selectedTags[0] || ''} onChange={e => setSelectedTags(e.target.value ? [e.target.value] : [])} className="border rounded-lg p-2 dark:bg-gray-700 dark:text-white"><option value="">Tất cả thẻ</option>{allTags.map(tag => <option key={tag} value={tag}>{tag}</option>)}</select>
         <select aria-label="Sắp xếp" value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)} className="border rounded-lg p-2 dark:bg-gray-700 dark:text-white"><option value="date">Ngày</option><option value="amount">Số tiền</option></select>
         <button onClick={() => setSortOrder(sortOrder === 'desc' ? 'asc' : 'desc')} className="border rounded-lg px-3">{sortOrder === 'desc' ? 'Giảm dần' : 'Tăng dần'}</button><button onClick={resetFilters} className="text-indigo-600">Đặt lại</button>
+        {invalidDateRange && <p role="alert" className="w-full text-sm text-red-600 dark:text-red-400">Ngày bắt đầu không được sau ngày kết thúc.</p>}
+        {dateFilter === 'custom' && !customDateFrom && !customDateTo && <p className="w-full text-xs text-gray-500">Chọn ít nhất một ngày để lọc.</p>}
       </div>}
 
       {/* Transactions List */}
@@ -197,9 +206,9 @@ export function Finance() {
             </thead>
             <tbody className="divide-y dark:divide-gray-700">
               {filteredTransactions.length === 0 ? (
-                <tr><td colSpan={7} className="px-4 py-12 text-center text-gray-500">{transactionError ? 'Không thể hiển thị giao dịch. Vui lòng thử lại.' : 'Không có giao dịch nào'}</td></tr>
+                <tr><td colSpan={7} className="px-4 py-12 text-center text-gray-500">{transactionError ? 'Không thể hiển thị giao dịch. Vui lòng thử lại.' : invalidDateRange ? 'Khoảng ngày không hợp lệ.' : dateFilter === 'custom' && !customDateFrom && !customDateTo ? 'Chọn ít nhất một ngày để lọc.' : 'Không có giao dịch nào'}</td></tr>
               ) : (
-                filteredTransactions.map(t => (
+                visibleTransactions.map(t => (
                   <tr key={t.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
                     <td className="px-4 py-3 text-sm font-medium dark:text-white">{format(parseLocalDate(t.date), 'dd/MM/yyyy')}</td>
                     <td className="px-4 py-3"><span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-semibold ${t.type === 'income' ? 'bg-green-100 text-green-700' : t.type === 'transfer' ? 'bg-blue-100 text-blue-700' : 'bg-red-100 text-red-700'}`}>{t.type === 'income' ? 'Thu' : t.type === 'transfer' ? 'Chuyển tiền' : 'Chi'}</span></td>
@@ -208,7 +217,7 @@ export function Finance() {
                     <td className="px-4 py-3 flex gap-1 flex-wrap">{t.tags?.map((tag, i) => <span key={i} className="px-2 py-0.5 bg-indigo-100 text-indigo-700 rounded text-xs">#{tag}</span>)}</td>
                     <td className={`px-4 py-3 text-sm font-bold text-right ${t.type === 'income' ? 'text-green-600' : t.type === 'transfer' ? 'text-blue-600' : 'text-red-600'}`}>{t.type === 'transfer' ? '' : t.type === 'income' ? '+' : '-'}{t.amount.toLocaleString('vi-VN')} ₫</td>
                     <td className="px-4 py-3 text-right">
-                      {isLinkedTransaction(t) ? <span className="text-xs text-gray-500">Từ quỹ/nợ</span> : <><button onClick={() => handleEdit(t)} className="p-2 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-lg"><Edit2 className="w-4 h-4 text-gray-500" /></button><button onClick={() => deleteRecord(t.id)} className="p-2 hover:bg-red-100 rounded-lg"><Trash2 className="w-4 h-4 text-red-500" /></button></>}
+                      {isLinkedTransaction(t) ? <span className="text-xs text-gray-500">Từ quỹ/nợ</span> : <><button type="button" aria-label={`Sửa giao dịch: ${t.description || t.category}`} onClick={() => handleEdit(t)} className="p-2 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-lg"><Edit2 className="w-4 h-4 text-gray-500" /></button><button type="button" aria-label={`Xóa giao dịch: ${t.description || t.category}`} onClick={() => deleteRecord(t.id)} className="p-2 hover:bg-red-100 rounded-lg"><Trash2 className="w-4 h-4 text-red-500" /></button></>}
                     </td>
                   </tr>
                 ))
@@ -216,6 +225,7 @@ export function Finance() {
             </tbody>
           </table>
         </div>
+        {filteredTransactions.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-sm text-gray-600 dark:border-gray-700 dark:text-gray-300"><span>Hiển thị {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filteredTransactions.length)} / {filteredTransactions.length} giao dịch</span><div className="flex items-center gap-2"><button type="button" onClick={() => setPage(currentPage - 1)} disabled={currentPage === 1} className="rounded-lg border px-3 py-1.5 disabled:opacity-40 dark:border-gray-600">Trước</button><span>Trang {currentPage}/{totalPages}</span><button type="button" onClick={() => setPage(currentPage + 1)} disabled={currentPage === totalPages} className="rounded-lg border px-3 py-1.5 disabled:opacity-40 dark:border-gray-600">Sau</button></div></div>}
       </div>
 
       {/* Modal */}

@@ -1,5 +1,6 @@
 // Type definitions for the application
 import type { AiDataAccess, AiPreferences, AiWriteAccess } from '../../shared/ai-settings';
+import type { InvestmentTerms, InvestmentType } from '../../shared/investments';
 
 export interface User {
   id: string;
@@ -82,11 +83,11 @@ export interface SavingsMovement {
   createdAt: string;
 }
 
-export interface Investment {
+export interface Investment extends InvestmentTerms {
   id: string;
   userId: string;
   name: string;
-  type: 'stock' | 'crypto' | 'gold' | 'other';
+  type: InvestmentType;
   quantity: number;
   avgPrice: number;
   currentPrice: number;

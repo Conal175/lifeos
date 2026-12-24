@@ -77,7 +77,7 @@ function toDbFormat(tableName: string, data: any) {
     createdAt: 'created_at', updatedAt: 'updated_at', completedAt: 'completed_at',
     completedDates: 'completed_dates', sleepHours: 'sleep_hours',
     completedHabits: 'completed_habits', estimatedHours: 'estimated_hours',
-    currentPrice: 'current_price', transferDirection: 'transfer_direction',
+    currentPrice: 'current_price', annualRate: 'annual_rate', maturityDate: 'maturity_date', termMonths: 'term_months', interestReceived: 'interest_received', transferDirection: 'transfer_direction',
     savingsMovementId: 'savings_movement_id', debtPaymentId: 'debt_payment_id',
     goalId: 'goal_id', debtId: 'debt_id', taskId: 'task_id', paidAmount: 'paid_amount',
     googleCalendarId: 'google_calendar_id', googleEventId: 'google_event_id', googleHtmlLink: 'google_html_link', googleReadOnly: 'google_read_only', googleEtag: 'google_etag', googleOrigin: 'google_origin', googleCalendarName: 'google_calendar_name', googleAccessRole: 'google_access_role', googleRecurringEventId: 'google_recurring_event_id', googleRecurrence: 'google_recurrence', googleOriginalStart: 'google_original_start', googleEventType: 'google_event_type', googleColorId: 'google_color_id', googleConferenceLink: 'google_conference_link', googleData: 'google_data', googleStatus: 'google_status', googleGenerated: 'google_generated', guestsCanInviteOthers: 'guests_can_invite_others', guestsCanModify: 'guests_can_modify', guestsCanSeeOtherGuests: 'guests_can_see_other_guests',
@@ -129,7 +129,7 @@ export function fromDbFormat(tableName: string, dbData: any) {
     created_at: 'createdAt', updated_at: 'updatedAt', completed_at: 'completedAt',
     completed_dates: 'completedDates', sleep_hours: 'sleepHours',
     completed_habits: 'completedHabits', estimated_hours: 'estimatedHours',
-    current_price: 'currentPrice', transfer_direction: 'transferDirection',
+    current_price: 'currentPrice', annual_rate: 'annualRate', maturity_date: 'maturityDate', term_months: 'termMonths', interest_received: 'interestReceived', transfer_direction: 'transferDirection',
     savings_movement_id: 'savingsMovementId', debt_payment_id: 'debtPaymentId',
     goal_id: 'goalId', debt_id: 'debtId', task_id: 'taskId', paid_amount: 'paidAmount',
     google_calendar_id: 'googleCalendarId', google_event_id: 'googleEventId', google_html_link: 'googleHtmlLink', google_read_only: 'googleReadOnly', google_etag: 'googleEtag', google_origin: 'googleOrigin', google_calendar_name: 'googleCalendarName', google_access_role: 'googleAccessRole', google_recurring_event_id: 'googleRecurringEventId', google_recurrence: 'googleRecurrence', google_original_start: 'googleOriginalStart', google_event_type: 'googleEventType', google_color_id: 'googleColorId', google_conference_link: 'googleConferenceLink', google_data: 'googleData', google_status: 'googleStatus', google_generated: 'googleGenerated', guests_can_invite_others: 'guestsCanInviteOthers', guests_can_modify: 'guestsCanModify', guests_can_see_other_guests: 'guestsCanSeeOtherGuests',
@@ -158,7 +158,7 @@ export function fromDbFormat(tableName: string, dbData: any) {
     obj.endDate = obj.end_time ? `${endDate}T${obj.end_time}` : endDate;
   }
 
-  const numberFields = ['amount', 'limit', 'spent', 'quantity', 'avgPrice', 'currentPrice', 'target', 'current', 'estimatedHours', 'weight', 'sleepHours', 'targetPerDay', 'paidAmount'];
+  const numberFields = ['amount', 'limit', 'spent', 'quantity', 'avgPrice', 'currentPrice', 'principal', 'annualRate', 'termMonths', 'interestReceived', 'target', 'current', 'estimatedHours', 'weight', 'sleepHours', 'targetPerDay', 'paidAmount'];
   for (const field of numberFields) {
     if (obj[field] !== undefined && obj[field] !== null) {
       obj[field] = Number(obj[field]);
@@ -190,15 +190,20 @@ export function fromDbFormat(tableName: string, dbData: any) {
 
 export async function fetchUserData<T>(tableName: string, userId: string, dateColumn?: string, daysLimit: number = 30): Promise<T[]> {
   if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
-  let query = supabase.from(tableName).select('*').eq('user_id', userId);
-
   const columnMap: Record<string, string> = { startDate: tableName === 'events' ? 'date' : 'start_date', endDate: 'end_date', dueDate: 'due_date', createdAt: 'created_at' };
   const dbDateColumn = dateColumn ? columnMap[dateColumn] || dateColumn : undefined;
-  if (dbDateColumn) {
-    const dateString = calendarDate(getDaysAgo(daysLimit));
-    query = query.gte(dbDateColumn, dateString);
+  if (tableName === 'transactions' && !dbDateColumn) {
+    const rows: any[] = [];
+    const pageSize = 500;
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await supabase.from(tableName).select('*').eq('user_id', userId).order('date', { ascending: false }).order('id', { ascending: true }).range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      const page = data || []; rows.push(...page);
+      if (page.length < pageSize) return rows.map(item => fromDbFormat(tableName, item)) as T[];
+    }
   }
-
+  let query = supabase.from(tableName).select('*').eq('user_id', userId);
+  if (dbDateColumn) query = query.gte(dbDateColumn, calendarDate(getDaysAgo(daysLimit)));
   const { data, error } = await query;
   if (error) throw error;
   return (data || []).map((item: any) => fromDbFormat(tableName, item)) as T[];

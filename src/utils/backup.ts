@@ -1,5 +1,6 @@
 import { getLocalDateString } from './date';
 import { validateAiPreferences, type AiPreferences } from '../../shared/ai-settings';
+import { investmentValidation, isInterestInvestment } from '../../shared/investments';
 
 export const BACKUP_VERSION = 1;
 export const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
@@ -51,7 +52,7 @@ const fields: Record<BackupTable, string[]> = {
   transactions: ['id', 'type', 'amount', 'category', 'description', 'date', 'tags', 'created_at', 'transfer_direction', 'savings_movement_id', 'debt_payment_id'],
   budgets: ['id', 'name', 'category', 'limit', 'spent', 'period', 'start_date', 'created_at'],
   debts: ['id', 'type', 'amount', 'person', 'description', 'due_date', 'completed', 'paid_amount', 'created_at'],
-  investments: ['id', 'name', 'type', 'quantity', 'buy_price', 'current_price', 'created_at'],
+  investments: ['id', 'name', 'type', 'quantity', 'buy_price', 'current_price', 'principal', 'annual_rate', 'start_date', 'maturity_date', 'term_months', 'interest_received', 'institution', 'created_at'],
   savings_goals: ['id', 'name', 'icon', 'color', 'target', 'current', 'deadline', 'created_at'],
   tasks: ['id', 'title', 'description', 'priority', 'status', 'assignee', 'category', 'due_date', 'estimated_hours', 'completed', 'completed_at', 'subtasks', 'created_at'],
   events: ['id', 'title', 'description', 'date', 'end_date', 'start_time', 'end_time', 'color', 'recurring', 'task_id', 'created_at'],
@@ -66,19 +67,19 @@ const fields: Record<BackupTable, string[]> = {
 };
 
 const aliases: Record<string, string> = {
-  dueDate: 'due_date', startDate: 'start_date', endDate: 'end_date', createdAt: 'created_at', updatedAt: 'updated_at', completedAt: 'completed_at', completedDates: 'completed_dates', sleepHours: 'sleep_hours', completedHabits: 'completed_habits', estimatedHours: 'estimated_hours', currentPrice: 'current_price', transferDirection: 'transfer_direction', savingsMovementId: 'savings_movement_id', debtPaymentId: 'debt_payment_id', goalId: 'goal_id', debtId: 'debt_id', paidAmount: 'paid_amount', taskId: 'task_id', avgPrice: 'buy_price', targetPerDay: 'target', attachments: 'images', locked: 'is_private', startTime: 'start_time', endTime: 'end_time',
+  dueDate: 'due_date', startDate: 'start_date', endDate: 'end_date', createdAt: 'created_at', updatedAt: 'updated_at', completedAt: 'completed_at', completedDates: 'completed_dates', sleepHours: 'sleep_hours', completedHabits: 'completed_habits', estimatedHours: 'estimated_hours', currentPrice: 'current_price', annualRate: 'annual_rate', maturityDate: 'maturity_date', termMonths: 'term_months', interestReceived: 'interest_received', transferDirection: 'transfer_direction', savingsMovementId: 'savings_movement_id', debtPaymentId: 'debt_payment_id', goalId: 'goal_id', debtId: 'debt_id', paidAmount: 'paid_amount', taskId: 'task_id', avgPrice: 'buy_price', targetPerDay: 'target', attachments: 'images', locked: 'is_private', startTime: 'start_time', endTime: 'end_time',
 };
 
-const numericFields = new Set(['amount', 'limit', 'spent', 'quantity', 'buy_price', 'current_price', 'target', 'current', 'estimated_hours', 'weight', 'sleep_hours', 'paid_amount', 'streak', 'mood']);
-const dateFields = new Set(['date', 'due_date', 'deadline', 'start_date', 'end_date']);
+const numericFields = new Set(['amount', 'limit', 'spent', 'quantity', 'buy_price', 'current_price', 'principal', 'annual_rate', 'term_months', 'interest_received', 'target', 'current', 'estimated_hours', 'weight', 'sleep_hours', 'paid_amount', 'streak', 'mood']);
+const dateFields = new Set(['date', 'due_date', 'deadline', 'start_date', 'end_date', 'maturity_date']);
 const timestampFields = new Set(['created_at', 'updated_at', 'completed_at']);
 const arrayFields = new Set(['tags', 'completed_dates', 'completed_habits', 'images', 'subtasks', 'milestones', 'logs']);
 const booleanFields = new Set(['completed', 'pinned', 'read', 'is_private']);
 const requiredFields: Record<BackupTable, string[]> = {
   transactions: ['type', 'amount', 'category', 'date'], budgets: ['name', 'category', 'limit', 'period', 'start_date'], debts: ['type', 'amount', 'person'], investments: ['name', 'type', 'quantity', 'buy_price', 'current_price'], savings_goals: ['name', 'target'], tasks: ['title'], events: ['title', 'date'], goals: ['title'], habits: ['name'], notes: ['title'], journal: ['date'], notifications: ['title'], activities: ['name'], savings_movements: ['goal_id', 'direction', 'amount', 'date'], debt_payments: ['debt_id', 'amount', 'date'],
 };
-const optionalDateFields = new Set(['due_date', 'deadline', 'end_date']);
-const textFields = new Set(['type', 'category', 'description', 'name', 'person', 'icon', 'color', 'title', 'priority', 'status', 'assignee', 'recurring', 'task_id', 'content', 'unit', 'message', 'direction', 'goal_id', 'debt_id', 'transfer_direction', 'savings_movement_id', 'debt_payment_id', 'audio_url', 'frequency', 'period']);
+const optionalDateFields = new Set(['due_date', 'deadline', 'end_date', 'start_date', 'maturity_date']);
+const textFields = new Set(['type', 'category', 'description', 'name', 'person', 'icon', 'color', 'title', 'priority', 'status', 'assignee', 'recurring', 'task_id', 'content', 'unit', 'message', 'direction', 'goal_id', 'debt_id', 'transfer_direction', 'savings_movement_id', 'debt_payment_id', 'audio_url', 'frequency', 'period', 'institution']);
 
 function fail(message: string): never { throw new Error(message); }
 function isObject(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
@@ -140,6 +141,13 @@ function normalizeRow(table: BackupTable, raw: unknown): BackupRecord {
     if (fields[table].includes(target)) row[target] = value;
   }
   if (table === 'events' && (row.end_date === undefined || row.end_date === '') && row.date) row.end_date = row.date;
+  if (table === 'investments' && isInterestInvestment(String(row.type))) {
+    if (row.principal === undefined || row.principal === null) row.principal = row.buy_price ?? 0;
+    if (row.quantity === undefined || row.quantity === null) row.quantity = 1;
+    if (row.buy_price === undefined || row.buy_price === null) row.buy_price = row.principal;
+    if (row.current_price === undefined || row.current_price === null) row.current_price = row.principal;
+    if (row.interest_received === undefined || row.interest_received === null) row.interest_received = 0;
+  }
   if (row.id === undefined || row.id === null || (typeof row.id !== 'string' && typeof row.id !== 'number')) fail(`Thiếu ID trong ${BACKUP_LABELS[table]}.`);
   row.id = String(row.id).trim();
   if (!row.id || (row.id as string).length > 200) fail(`ID không hợp lệ trong ${BACKUP_LABELS[table]}.`);
@@ -187,6 +195,16 @@ function normalizeRow(table: BackupTable, raw: unknown): BackupRecord {
     if (table === 'savings_movements' && !['deposit', 'withdraw'].includes(String(row.direction))) fail('Hướng nạp/rút không hợp lệ.');
     if (table === 'savings_movements' && !row.goal_id) fail('Lịch sử quỹ thiếu mã quỹ.');
     if (table === 'debt_payments' && !row.debt_id) fail('Lịch sử nợ thiếu mã khoản nợ.');
+  }
+  if (table === 'investments') {
+    if (isInterestInvestment(String(row.type))) {
+      const issue = investmentValidation({ type: String(row.type), principal: row.principal as number, annualRate: row.annual_rate as number | null, startDate: row.start_date as string | null, maturityDate: row.maturity_date as string | null, termMonths: row.term_months as number | null, interestReceived: row.interest_received as number, institution: row.institution as string | null });
+      if (issue) fail(issue);
+      if (row.quantity !== 1 || row.buy_price !== row.principal || row.current_price !== row.principal) fail('Giá và số lượng của tài sản lãi ngân hàng phải khớp với tiền gửi (số lượng 1).');
+    } else {
+      const issue = investmentValidation({ type: String(row.type), quantity: row.quantity as number, avgPrice: row.buy_price as number, currentPrice: row.current_price as number });
+      if (issue) fail(issue);
+    }
   }
   if (table === 'budgets' && row.period !== undefined && !['week', 'month'].includes(String(row.period))) fail('Chu kỳ ngân sách không hợp lệ.');
   if (table === 'tasks' && row.status !== undefined && !['todo', 'in_progress', 'review', 'done'].includes(String(row.status))) fail('Trạng thái công việc không hợp lệ.');

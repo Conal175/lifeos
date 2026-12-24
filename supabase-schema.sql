@@ -9,6 +9,7 @@
 --    and supabase/migrations/20261221010000_phase2_backup.sql, in that order.
 --    The optional 20261221020000_phase3_ai_event_links.sql adds task_id on older databases.
 --    Run 20261221030000_phase4_google_calendar.sql for Google Calendar on existing databases.
+--    Run 20261221070000_phase8_finance_investments.sql for interest-bearing investments on existing databases.
 -- Existing databases: run only the migrations not yet applied (they are safe to repeat).
 
 -- =====================================================
@@ -117,9 +118,16 @@ CREATE TABLE IF NOT EXISTS investments (
   user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
   name TEXT NOT NULL,
   type TEXT NOT NULL,
-  quantity DECIMAL(15,6) NOT NULL,
-  buy_price DECIMAL(15,2) NOT NULL,
-  current_price DECIMAL(15,2) NOT NULL,
+  quantity NUMERIC(20,8) NOT NULL,
+  buy_price NUMERIC(20,8) NOT NULL,
+  current_price NUMERIC(20,8) NOT NULL,
+  principal NUMERIC(18,2),
+  annual_rate NUMERIC(6,3),
+  start_date DATE,
+  maturity_date DATE,
+  term_months INTEGER,
+  interest_received NUMERIC(18,2) DEFAULT 0,
+  institution TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Assistant } from './Assistant';
 import { getAiStatus, sendAiMessage } from '../lib/ai';
 import { clearAssistantSession } from '../lib/assistant-session';
+import { insertData } from '../lib/supabase';
 
 const app = vi.hoisted(() => ({ user: null as any, updateUser: vi.fn() }));
 vi.mock('../context/AppContext', () => ({ useApp: () => ({ user: app.user, updateUser: app.updateUser }) }));
@@ -30,6 +31,8 @@ describe('AI assistant', () => {
     expect(screen.getByRole('button', { name: 'Lập kế hoạch hôm nay' }).closest('form')).toBe(screen.getByLabelText('Tin nhắn cho trợ lý AI').closest('form'));
     fireEvent.click(screen.getByRole('button', { name: 'Lập kế hoạch hôm nay' }));
     expect((screen.getByLabelText('Tin nhắn cho trợ lý AI') as HTMLTextAreaElement).value).toContain('3 việc');
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo công việc từ kế hoạch' }));
+    expect((screen.getByLabelText('Tin nhắn cho trợ lý AI') as HTMLTextAreaElement).value).toContain('kế hoạch chúng ta vừa trao đổi');
     expect(sendAiMessage).not.toHaveBeenCalled();
   });
 
@@ -40,7 +43,7 @@ describe('AI assistant', () => {
     enterMessage('Giúp tôi lên kế hoạch');
     fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
     expect(await screen.findByText('Bắt đầu với việc quan trọng nhất.')).toBeTruthy();
-    expect(sendAiMessage).toHaveBeenCalledWith([{ role: 'user', content: 'Giúp tôi lên kế hoạch' }]);
+    expect(sendAiMessage).toHaveBeenCalledWith([{ role: 'user', content: 'Giúp tôi lên kế hoạch' }], undefined, expect.objectContaining({ operations: true }));
   });
 
   it('allows messages longer than 2,000 characters and keeps the full conversation', async () => {
@@ -179,6 +182,20 @@ describe('AI assistant', () => {
     expect(screen.getByText('Lịch sử thao tác trong phiên')).toBeTruthy(); expect(screen.getByText('Đề xuất #1')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Hủy / bỏ qua' })); expect(screen.queryByRole('region', { name: 'Đề xuất thao tác AI' })).toBeNull(); expect(screen.getByText('Đã bỏ qua')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Cuộc trò chuyện mới' })); expect(screen.queryByText('Lịch sử thao tác trong phiên')).toBeNull();
+  });
+
+  it('turns a planning clarification into editable tasks and writes only after confirmation', async () => {
+    app.user = { id: 'user-1', settings: {} };
+    vi.mocked(sendAiMessage).mockImplementationOnce(async (_history, _preferences, options) => { expect(options?.operations).toBe(true); options?.onOperations?.([]); return 'Bạn muốn tập trung vào mục tiêu gì?'; }).mockImplementationOnce(async (_history, _preferences, options) => { expect(options?.operations).toBe(true); options?.onOperations?.([{ type: 'task.create', title: 'Ôn từ vựng IELTS', steps: ['Ôn 20 từ'], dueDate: '2026-12-21' }]); return 'Đây là công việc đề xuất; bạn có thể xác nhận để lưu.'; });
+    render(<Assistant />); await screen.findByText('Đã cấu hình Gemini');
+    enterMessage('Giúp tôi lên kế hoạch'); fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' })); await screen.findByText('Bạn muốn tập trung vào mục tiêu gì?');
+    expect(screen.queryByRole('region', { name: 'Đề xuất thao tác AI' })).toBeNull();
+    enterMessage('Tôi muốn học IELTS, mỗi ngày 2 giờ'); fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' })); await screen.findByText('Đây là công việc đề xuất; bạn có thể xác nhận để lưu.');
+    expect(screen.getByRole('region', { name: 'Đề xuất thao tác AI' })).toBeTruthy(); expect(screen.getByText(/Có 1 công việc đề xuất/)).toBeTruthy(); expect(insertData).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Tiêu đề 1'), { target: { value: 'Ôn IELTS mỗi ngày' } });
+    await waitFor(() => expect((screen.getByRole('button', { name: /Xác nhận & lưu/ }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận & lưu/ }));
+    expect(await screen.findByText(/Đã lưu 1 thao tác/)).toBeTruthy(); expect(insertData).toHaveBeenCalledWith('tasks', expect.objectContaining({ title: 'Ôn IELTS mỗi ngày', subtasks: [expect.objectContaining({ title: 'Ôn 20 từ' })] }), true);
   });
 
   it('keeps history and an unsent draft across route unmounts and stores only the current browser session', async () => {

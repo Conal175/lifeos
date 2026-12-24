@@ -159,7 +159,7 @@ describe('AI API', () => {
     expect(result.status).toBe(200); expect(result.body).toEqual({ reply: 'Xem trước', operations: [{ type: 'task.create', title: 'Việc' }, { type: 'event.create', title: 'Lịch', date: '2026-12-21', allDay: true }] });
     const payload = JSON.parse(fetcher.mock.calls[1][1]?.body as string);
     expect(payload.generationConfig.maxOutputTokens).toBe(8192); expect(payload.generationConfig.responseMimeType).toBe('application/json'); expect(payload.generationConfig.responseSchema.properties.operations.items.properties.type.enum).toContain('task.create');
-    expect(payload.systemInstruction.parts[0].text).toContain('Asia/Ho_Chi_Minh'); expect(JSON.stringify(payload)).not.toContain('do-not-forward');
+    expect(payload.systemInstruction.parts[0].text).toContain('Asia/Ho_Chi_Minh'); expect(payload.systemInstruction.parts[0].text).toContain('luôn đề xuất task.create'); expect(JSON.stringify(payload)).not.toContain('do-not-forward');
   });
 
   it('rejects invalid operation flags and malformed provider output without saving', async () => {

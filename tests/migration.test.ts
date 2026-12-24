@@ -14,6 +14,7 @@ const googleCalendarMigration = readFileSync(resolve('supabase/migrations/202612
 const googleCalendarEditMigration = readFileSync(resolve('supabase/migrations/20261221040000_phase5_google_calendar_edit.sql'), 'utf8');
 const googleCalendarFullMigration = readFileSync(resolve('supabase/migrations/20261221050000_phase6_google_calendar_full_sync.sql'), 'utf8');
 const googleCalendarDatesMigration = readFileSync(resolve('supabase/migrations/20261221060000_phase7_google_calendar_event_dates.sql'), 'utf8');
+const financeMigration = readFileSync(resolve('supabase/migrations/20261221070000_phase8_finance_investments.sql'), 'utf8');
 let db: PGlite;
 
 async function scalar(sql: string, params: unknown[] = []) {
@@ -38,6 +39,8 @@ beforeAll(async () => {
   await db.exec(`CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY, raw_user_meta_data jsonb DEFAULT '{}'); CREATE ROLE anon; CREATE ROLE authenticated; CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$; GRANT USAGE ON SCHEMA auth TO authenticated; GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated;`);
   await db.query('INSERT INTO auth.users(id) VALUES ($1),($2)', [user, other]);
   await db.exec(base);
+  await db.exec('ALTER TABLE public.investments DROP COLUMN IF EXISTS principal, DROP COLUMN IF EXISTS annual_rate, DROP COLUMN IF EXISTS start_date, DROP COLUMN IF EXISTS maturity_date, DROP COLUMN IF EXISTS term_months, DROP COLUMN IF EXISTS interest_received, DROP COLUMN IF EXISTS institution; ALTER TABLE public.investments ALTER COLUMN quantity TYPE DECIMAL(15,6), ALTER COLUMN buy_price TYPE DECIMAL(15,2), ALTER COLUMN current_price TYPE DECIMAL(15,2);');
+  await db.query(`INSERT INTO public.investments(id,user_id,name,type,quantity,buy_price,current_price) VALUES ('legacy-investment',$1,'VNM','stock',2,10,12)`, [user]);
   // Simulate an existing installation that still stores task completion as a date.
   await db.exec('ALTER TABLE public.tasks ALTER COLUMN completed_at TYPE DATE USING completed_at::date; ALTER TABLE public.events DROP COLUMN task_id;');
   await db.query(`INSERT INTO public.transactions(id,user_id,type,amount,category,description,date,tags) VALUES ('legacy-fund',$1,'expense',50,'Tiết kiệm','Nạp tiền vào quỹ: legacy','2026-12-20',ARRAY['savings'])`, [user]);
@@ -58,6 +61,8 @@ beforeAll(async () => {
   await db.exec('ALTER TABLE public.events DROP COLUMN location, DROP COLUMN attendees, DROP COLUMN reminders, DROP COLUMN transparency, DROP COLUMN visibility, DROP COLUMN guests_can_invite_others, DROP COLUMN guests_can_modify, DROP COLUMN guests_can_see_other_guests, DROP COLUMN attachments, DROP COLUMN google_origin, DROP COLUMN google_calendar_name, DROP COLUMN google_access_role, DROP COLUMN google_recurring_event_id, DROP COLUMN google_recurrence, DROP COLUMN google_original_start, DROP COLUMN google_event_type, DROP COLUMN google_color_id, DROP COLUMN google_conference_link, DROP COLUMN google_data, DROP COLUMN google_status, DROP COLUMN google_generated; ALTER TABLE public.google_calendar_connections DROP COLUMN IF EXISTS calendars;');
   await db.exec(googleCalendarFullMigration);
   await db.exec(googleCalendarFullMigration);
+  await db.exec(financeMigration);
+  await db.exec(financeMigration);
   await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
 });
 
@@ -222,6 +227,39 @@ describe('phase 1 PostgreSQL migration', () => {
     await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [other]);
     await expect(db.query("SELECT public.apply_savings_movement('goal',10,'deposit',true,'2026-12-21','foreign')")).rejects.toThrow('Không tìm thấy');
     await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
+  });
+});
+
+describe('phase 8 finance investments', () => {
+  it('adds interest fields, preserves legacy market data and supports precise crypto values', async () => {
+    expect(await scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='investments' AND column_name IN ('principal','annual_rate','start_date','maturity_date','term_months','interest_received','institution')")).toBe(7);
+    expect(await scalar("SELECT buy_price FROM public.investments WHERE id='legacy-investment'")).toBe(10);
+    expect(await scalar("SELECT current_price FROM public.investments WHERE id='legacy-investment'")).toBe(12);
+    expect(await scalar("SELECT numeric_scale FROM information_schema.columns WHERE table_name='investments' AND column_name='quantity'")).toBe(8);
+    await db.query(`INSERT INTO public.investments(id,user_id,name,type,quantity,buy_price,current_price) VALUES ('precise',$1,'Token','crypto',0.00000001,0.00000012,0.00000015)`, [user]);
+    expect(await scalar("SELECT current_price FROM public.investments WHERE id='precise'")).toBe(0.00000015);
+  });
+
+  it('normalizes interest assets and rejects invalid deposits or mismatched canonical values', async () => {
+    await db.query(`INSERT INTO public.investments(id,user_id,name,type,principal,annual_rate,start_date,maturity_date,term_months,institution) VALUES ('deposit-test',$1,'Sổ','deposit',1000000,5.5,'2026-01-31','2026-07-31',6,'Ngân hàng')`, [user]);
+    expect(await scalar("SELECT quantity FROM public.investments WHERE id='deposit-test'")).toBe(1);
+    expect(await scalar("SELECT buy_price FROM public.investments WHERE id='deposit-test'")).toBe(1000000);
+    expect(await scalar("SELECT current_price FROM public.investments WHERE id='deposit-test'")).toBe(1000000);
+    expect(await scalar("SELECT interest_received FROM public.investments WHERE id='deposit-test'")).toBe(0);
+    await expect(db.query(`INSERT INTO public.investments(id,user_id,name,type,principal,annual_rate,start_date,maturity_date) VALUES ('invalid-deposit',$1,'Sổ','deposit',100,5,'2026-02-01','2026-01-01')`, [user])).rejects.toThrow('investments_interest_dates_check');
+    await expect(db.query(`INSERT INTO public.investments(id,user_id,name,type,principal,annual_rate,start_date,maturity_date) VALUES ('invalid-rate',$1,'Sổ','deposit',100,101,'2026-01-01','2026-02-01')`, [user])).rejects.toThrow('investments_annual_rate_check');
+    await expect(db.query(`INSERT INTO public.investments(id,user_id,name,type,quantity,buy_price,current_price,principal) VALUES ('invalid-canonical',$1,'Lãi','bank_interest',2,100,100,100)`, [user])).rejects.toThrow('investments_canonical_interest_check');
+  });
+
+  it('round-trips interest fields through the user-scoped backup RPC', async () => {
+    await db.query(`INSERT INTO public.investments(id,user_id,name,type,principal,annual_rate,start_date,maturity_date,interest_received,institution) VALUES ('backup-interest',$1,'Lãi','bank_interest',500000,4.5,'2026-01-01','2026-12-31',12500,'Ngân hàng')`, [user]);
+    const backup = await scalar('SELECT public.lifeos_export_backup()') as any;
+    const row = backup.data.investments.find((item: any) => item.id === 'backup-interest');
+    expect(row).toMatchObject({ principal: 500000, annual_rate: 4.5, start_date: '2026-01-01', maturity_date: '2026-12-31', interest_received: 12500, institution: 'Ngân hàng' });
+    await db.query("DELETE FROM public.investments WHERE id='backup-interest'");
+    const restored = await scalar('SELECT public.lifeos_import_backup($1::jsonb,false)', [JSON.stringify({ app: 'lifeos', version: 1, data: { investments: [row] } })]) as any;
+    expect(restored.totalInserted).toBe(1);
+    expect(await scalar("SELECT interest_received FROM public.investments WHERE id='backup-interest'")).toBe(12500);
   });
 });
 

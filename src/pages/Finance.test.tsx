@@ -6,10 +6,11 @@ const addRecord = vi.fn();
 const refetch = vi.fn();
 let fetchError: Error | null = null;
 let budgets: { category: string; name: string }[] = [];
+let transactions: any[] = [];
 vi.mock('../context/AppContext', () => ({ useApp: () => ({ user: { id: 'user-1' } }) }));
-vi.mock('../hooks/useData', () => ({ useTableData: (table: string) => ({ data: table === 'budgets' ? budgets : [], isLoading: false, addRecord, updateRecord: vi.fn(), deleteRecord: vi.fn(), error: table === 'transactions' ? fetchError : null, mutationError: addRecord.mock.calls.length ? new Error('Failed to fetch') : null, isSaving: false, refetch }) }));
+vi.mock('../hooks/useData', () => ({ useTableData: (table: string) => ({ data: table === 'budgets' ? budgets : transactions, isLoading: false, addRecord, updateRecord: vi.fn(), deleteRecord: vi.fn(), error: table === 'transactions' ? fetchError : null, mutationError: addRecord.mock.calls.length ? new Error('Failed to fetch') : null, isSaving: false, refetch }) }));
 
-afterEach(() => { cleanup(); addRecord.mockReset(); refetch.mockReset(); fetchError = null; budgets = []; });
+afterEach(() => { cleanup(); addRecord.mockReset(); refetch.mockReset(); fetchError = null; budgets = []; transactions = []; });
 
 describe('Finance form', () => {
   it('uses a loaded budget category rather than the initial placeholder', async () => {
@@ -34,6 +35,23 @@ describe('Finance form', () => {
     expect((screen.getByPlaceholderText('Mô tả...') as HTMLInputElement).value).toBe('Kiểm tra mạng');
     expect(screen.getByPlaceholderText('Số tiền *')).toBeTruthy();
   });
+  it('shows historical transactions, supports one-sided dates and accent-insensitive search', () => {
+    transactions = [{ id: 'old', type: 'income', amount: 100, category: 'Lãi ngân hàng', description: 'Ăn uống cũ', date: '2020-01-01', tags: [] }, { id: 'new', type: 'transfer', amount: 50, category: 'Khác', description: 'Chuyển nội bộ', date: '2026-12-20', tags: [] }];
+    render(<Finance />);
+    expect(screen.getByText('Ăn uống cũ')).toBeTruthy();
+    expect(screen.getByText('Toàn bộ lịch sử; không có số dư đầu kỳ/tài khoản.')).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText('Tìm kiếm...'), { target: { value: 'an uong' } });
+    expect(screen.getByText('Ăn uống cũ')).toBeTruthy(); expect(screen.queryByText('Chuyển nội bộ')).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText('Tìm kiếm...'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /Bộ lọc nâng cao/ }));
+    fireEvent.change(screen.getByLabelText('Khoảng ngày'), { target: { value: 'custom' } });
+    expect(screen.getByText('Chọn ít nhất một ngày để lọc.', { selector: 'td' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Đến ngày'), { target: { value: '2020-01-01' } });
+    expect(screen.getByText('Ăn uống cũ')).toBeTruthy(); expect(screen.queryByText('Chuyển nội bộ')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Từ ngày'), { target: { value: '2021-01-01' } });
+    expect(screen.getByRole('alert').textContent).toContain('Ngày bắt đầu');
+  });
+
   it('shows a retry instead of treating a fetch failure as an empty ledger', () => {
     fetchError = new Error('Failed to fetch');
     render(<Finance />);

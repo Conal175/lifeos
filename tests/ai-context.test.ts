@@ -73,6 +73,13 @@ describe('AI personal data context', () => {
     expect(new URL(String(journalCall[0])).searchParams.get('is_private')).toBe('eq.false');
   });
 
+  it('includes deposit terms and separates received from estimated interest', async () => {
+    const fetcher = database('all', { investments: [row('deposit', { name: 'Sổ', type: 'deposit', quantity: 1, buy_price: 1000000, current_price: 1000000, principal: 1000000, annual_rate: 5.5, start_date: '2026-01-01', maturity_date: '2026-12-31', interest_received: 1000, institution: 'Ngân hàng' })] });
+    const result = await read(fetcher, 'Sổ tiết kiệm và lãi ngân hàng');
+    expect(section(result.prompt, 'investments').items[0]).toMatchObject({ costValue: 1000000, marketValue: 1001000, receivedInterest: 1000, annual_rate: 5.5, institution: 'Ngân hàng' });
+    expect(section(result.prompt, 'investments').items[0].estimatedInterest).toBeGreaterThan(0);
+  });
+
   it('only includes locked journal when explicitly enabled and still never sends attachments', async () => {
     const fetcher = database('all_including_locked', { journal: [row('locked', { date: '2026-12-21', content: 'LOCKED-CONTENT', is_private: true, images: ['private-image'] })] });
     const result = await read(fetcher, 'Nhật ký');
@@ -125,6 +132,13 @@ describe('AI personal data context', () => {
     const normal = await read(fetcher, 'Công việc'); expect(section(normal.prompt, 'tasks').items[0].ref).toBeUndefined();
     const operations = await loadAiPersonalContext(fetcher, url, 'public-anon', 'session-token', user, 'Sửa công việc', now, true);
     expect(section(operations.prompt, 'tasks').items[0].ref).toBe('task-ref'); expect(operations.prompt).toContain('không tự tạo hoặc đoán ref'); expect(operations.prompt).not.toContain(user); expect(operations.prompt).not.toContain('FOREIGN');
+  });
+
+  it('prioritizes existing tasks and events when the user asks AI to plan', async () => {
+    const tasks = Array.from({ length: 12 }, (_, index) => row(`task-${index}`, { title: `Việc ${index}`, status: 'todo', priority: 'medium' }));
+    const events = Array.from({ length: 12 }, (_, index) => row(`event-${index}`, { title: `Lịch ${index}`, date: '2026-12-21' }));
+    const result = await read(database('all', { tasks, events }), 'Lên kế hoạch tuần này');
+    expect(section(result.prompt, 'tasks').items).toHaveLength(12); expect(section(result.prompt, 'events').items).toHaveLength(12);
   });
 
   it('lists all supported groups without requiring a migration for core data', () => {

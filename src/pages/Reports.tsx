@@ -1,6 +1,9 @@
 import { useState, useMemo } from 'react';
 import { useTableData } from '../hooks/useData';
-import { Transaction, Task, Budget, SavingsGoal } from '../types';
+import { Transaction, Task, Budget, SavingsGoal, Investment } from '../types';
+import { Link } from 'react-router-dom';
+import { summarizeInvestments } from '../../shared/investments';
+import { getLocalDateString } from '../utils/date';
 import { endOfDay, format, subMonths, subWeeks } from 'date-fns';
 import { DataFeedback } from '../components/DataFeedback';
 import { AiActionPanel } from '../components/AiActionPanel';
@@ -12,7 +15,9 @@ export function Reports() {
   const { isLoading: l2, error: taskError, refetch: retryTasks } = useTableData<Task>('tasks');
   const { data: budgets = [], isLoading: l3, error: budgetError, refetch: retryBudgets } = useTableData<Budget>('budgets');
   const { data: savingsGoals = [], isLoading: l4, error: goalsError, refetch: retryGoals } = useTableData<SavingsGoal>('savings_goals');
-  const isLoading = l1 || l2 || l3 || l4;
+  const { data: investments = [], isLoading: l5, error: investmentError, refetch: retryInvestments } = useTableData<Investment>('investments');
+  const isLoading = l1 || l2 || l3 || l4 || l5;
+  const portfolio = summarizeInvestments(investments, getLocalDateString());
 
   const [period, setPeriod] = useState<'week' | 'month' | 'year'>('month');
   const now = useMemo(() => todayDate(), []);
@@ -30,7 +35,7 @@ export function Reports() {
 
   return (
     <div className="p-6 space-y-6">
-      <DataFeedback error={transactionError || taskError || budgetError || goalsError} onRetry={() => { if (transactionError) retryTransactions(); if (taskError) retryTasks(); if (budgetError) retryBudgets(); if (goalsError) retryGoals(); }} />
+      <DataFeedback error={transactionError || taskError || budgetError || goalsError || investmentError} onRetry={() => { if (transactionError) retryTransactions(); if (taskError) retryTasks(); if (budgetError) retryBudgets(); if (goalsError) retryGoals(); if (investmentError) retryInvestments(); }} />
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div><h1 className="text-2xl font-bold text-gray-900 dark:text-white">📊 Báo cáo & Thống kê</h1><p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Khoảng ngày: {rangeLabel} (kỳ gần nhất)</p></div>
         <div className="flex gap-2">
@@ -44,13 +49,14 @@ export function Reports() {
         </div>
       </div>
 
-      <AiActionPanel actions={['finance_explain']} title="AI giải thích báo cáo" description="Chọn các phần báo cáo bạn muốn gửi; AI chỉ giải thích số liệu đã tính, không tự sửa dữ liệu." optionLabel="Chọn phần báo cáo" options={[{ id: 'totals', label: `Thu/chi kỳ ${period === 'week' ? 'tuần' : period === 'month' ? 'tháng' : 'năm'}`, value: `Khoảng ${rangeLabel}; tổng thu ${totalIncome} ₫; tổng chi ${totalExpense} ₫; chênh lệch ${net} ₫; tỷ lệ tiết kiệm ${savingsRate.toFixed(1)}%; không có số dư đầu kỳ/tài khoản.` }, ...budgetsWithCalculatedSpent.slice(0, 10).map(budget => ({ id: budget.id, label: `Ngân sách: ${budget.name}`, value: `Đã chi ${budget.spent} ₫ / ${budget.limit} ₫ trong chu kỳ hiện tại.` })), ...savingsGoals.slice(0, 9).map(goal => ({ id: goal.id, label: `Quỹ: ${goal.name}`, value: `Hiện có ${goal.current} ₫ / mục tiêu ${goal.target} ₫.` }))]} />
+      <AiActionPanel actions={['finance_explain']} title="AI giải thích báo cáo" description="Chọn các phần báo cáo bạn muốn gửi; AI chỉ giải thích số liệu đã tính, không tự sửa dữ liệu." optionLabel="Chọn phần báo cáo" options={[{ id: 'totals', label: `Thu/chi kỳ ${period === 'week' ? 'tuần' : period === 'month' ? 'tháng' : 'năm'}`, value: `Khoảng ${rangeLabel}; tổng thu ${totalIncome} ₫; tổng chi ${totalExpense} ₫; chênh lệch ${net} ₫; tỷ lệ tiết kiệm ${savingsRate.toFixed(1)}%; không có số dư đầu kỳ/tài khoản.` }, ...(investments.length ? [{ id: 'portfolio', label: 'Đầu tư & lãi ngân hàng', value: `Hiện tại: vốn ${portfolio.capital} ₫; giá trị ${portfolio.value} ₫; lãi đã nhận ${portfolio.received} ₫; lãi ước tính chưa nhận ${portfolio.pendingAccrued} ₫; không tính vào thu/chi.` }] : []), ...budgetsWithCalculatedSpent.slice(0, 9).map(budget => ({ id: budget.id, label: `Ngân sách: ${budget.name}`, value: `Đã chi ${budget.spent} ₫ / ${budget.limit} ₫ trong chu kỳ hiện tại.` })), ...savingsGoals.slice(0, 9).map(goal => ({ id: goal.id, label: `Quỹ: ${goal.name}`, value: `Hiện có ${goal.current} ₫ / mục tiêu ${goal.target} ₫.` }))]} />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
         <div className="bg-white dark:bg-gray-800 p-4 rounded-xl border dark:border-gray-700"><p className="text-gray-500">Thu – chi trong kỳ</p><p className="text-xl font-bold dark:text-white">{financeUnavailable ? '—' : `${net.toLocaleString('vi-VN')} ₫`}</p><p className="text-xs text-gray-500">Không có số dư đầu kỳ/tài khoản.</p></div>
         <div className="bg-white dark:bg-gray-800 p-4 rounded-xl border dark:border-gray-700"><p className="text-gray-500">Tổng thu / Tổng chi</p><p className="text-xl font-bold dark:text-white">{financeUnavailable ? '—' : `${totalIncome.toLocaleString('vi-VN')} / ${totalExpense.toLocaleString('vi-VN')} ₫`}</p></div>
         <div className="bg-white dark:bg-gray-800 p-4 rounded-xl border dark:border-gray-700"><p className="text-gray-500">Tỷ lệ tiết kiệm</p><p className="text-xl font-bold dark:text-white">{financeUnavailable ? '—' : `${savingsRate.toFixed(1)}%`}</p></div>
       </div>
+      <section aria-label="Đầu tư và lãi ngân hàng" className="rounded-xl border bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800"><div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-semibold text-gray-900 dark:text-white">Đầu tư & lãi ngân hàng</h2><p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Giá trị hiện tại, không phụ thuộc kỳ báo cáo và không cộng vào thu/chi.</p></div><Link to="/investments" className="text-sm font-semibold text-indigo-600 hover:underline dark:text-indigo-400">Mở Đầu tư</Link></div>{investmentError ? <p className="mt-3 text-sm text-gray-500">Không thể hiển thị danh mục.</p> : investments.length === 0 ? <p className="mt-3 text-sm text-gray-500">Chưa có tài sản đầu tư.</p> : <div className="mt-4 grid grid-cols-2 gap-3 text-sm lg:grid-cols-4"><div><p className="text-gray-500">Vốn đầu tư</p><p className="font-semibold dark:text-white">{portfolio.capital.toLocaleString('vi-VN')} ₫</p></div><div><p className="text-gray-500">Giá trị hiện tại</p><p className="font-semibold dark:text-white">{portfolio.value.toLocaleString('vi-VN')} ₫</p></div><div><p className="text-gray-500">Lãi đã nhận</p><p className="font-semibold text-emerald-600 dark:text-emerald-400">{portfolio.received.toLocaleString('vi-VN')} ₫</p></div><div><p className="text-gray-500">Lãi ước tính chưa nhận</p><p className="font-semibold text-indigo-600 dark:text-indigo-400">{portfolio.pendingAccrued.toLocaleString('vi-VN')} ₫</p></div></div>}</section>
       {/* Hiển thị Tiến độ Ngân sách với mảng đã được tính lại */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
         <div className="bg-white dark:bg-gray-800 rounded-xl p-5 shadow-sm border dark:border-gray-700">

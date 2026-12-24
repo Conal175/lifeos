@@ -13,8 +13,23 @@ describe('AI chat operation contract', () => {
     expect(wantsAiOperations('Chỉ đề xuất tạo công việc')).toBe(false);
     expect(wantsAiOperations('Only suggest create a task')).toBe(false);
     expect(wantsAiOperations('Đừng lưu dữ liệu')).toBe(false);
-    expect(wantsAiOperations('Giúp tôi lên kế hoạch')).toBe(false);
+    expect(wantsAiOperations('Giúp tôi lên kế hoạch')).toBe(true);
+    expect(wantsAiOperations('Lên kế hoạch tuần này cho tôi')).toBe(true);
+    expect(wantsAiOperations('Giúp tôi lập kế hoạch học IELTS trong 4 tuần')).toBe(true);
+    expect(wantsAiOperations('Help me plan my week')).toBe(true);
+    expect(wantsAiOperations('Turn this plan into tasks')).toBe(true);
+    expect(wantsAiOperations('Tôi không muốn tạo công việc')).toBe(false);
     expect(wantsAiOperations('Tóm tắt báo cáo')).toBe(false);
+    expect(wantsAiOperations('Explain the plan')).toBe(false);
+  });
+
+  it('keeps planning mode for clarifications and affirmative follow-ups, but not unrelated chat', () => {
+    const history = [{ role: 'user', content: 'Giúp tôi lên kế hoạch' }, { role: 'assistant', content: 'Bạn muốn tập trung vào mục tiêu gì?' }];
+    expect(wantsAiOperations('Tôi muốn học IELTS, mỗi ngày 2 giờ', history)).toBe(true);
+    expect(wantsAiOperations('Chỉ gợi ý, không tạo công việc', history)).toBe(false);
+    expect(wantsAiOperations('Tóm tắt báo cáo', history)).toBe(false);
+    expect(wantsAiOperations('Được, làm đi', [{ role: 'user', content: 'Lập kế hoạch tuần này' }, { role: 'assistant', content: 'Đây là ba đầu việc ưu tiên.' }])).toBe(true);
+    expect(wantsAiOperations('Tôi có 2 giờ mỗi ngày', [{ role: 'user', content: 'Xin chào' }, { role: 'assistant', content: 'Bạn cần gì?' }])).toBe(false);
   });
 
   it('normalizes a whitelist, strips unsafe fields, deduplicates steps and validates dates and enums', () => {
@@ -46,9 +61,16 @@ describe('AI chat operation contract', () => {
     expect(aiOperationValidation({ type: 'settings.update', currency: 'INVALID' })).toContain('không hợp lệ');
   });
 
+  it('supports deposit and standalone bank interest operations without market fields', () => {
+    const deposit = normalizeAiOperations([{ type: 'investment.create', name: 'Sổ', kind: 'deposit', principal: 1000000, annualRate: 5.5, startDate: '2026-01-31', termMonths: 6 }]);
+    expect(deposit[0]).toMatchObject({ kind: 'deposit', maturityDate: '2026-07-31' }); expect(aiOperationValidation(deposit[0])).toBeNull();
+    expect(aiOperationValidation({ type: 'investment.create', name: 'Lãi', kind: 'bank_interest', interestReceived: 250 })).toBeNull();
+    expect(aiOperationValidation({ type: 'investment.create', name: 'Sổ', kind: 'deposit', principal: 100 })).toContain('lãi suất');
+  });
+
   it('describes all operations and includes safety and Vietnam time in the provider prompt', () => {
     const prompt = aiOperationInstruction('2026-12-21', '18:30');
-    expect(prompt).toContain('Asia/Ho_Chi_Minh'); expect(prompt).toContain('18:30'); expect(prompt).toContain('không tự thực hiện'); expect(prompt).toContain('task.create'); expect(prompt).toContain('savings.movement');
+    expect(prompt).toContain('Asia/Ho_Chi_Minh'); expect(prompt).toContain('18:30'); expect(prompt).toContain('không tự thực hiện'); expect(prompt).toContain('task.create'); expect(prompt).toContain('savings.movement'); expect(prompt).toContain('luôn đề xuất task.create'); expect(prompt).toContain('có thể bỏ dueDate'); expect(prompt).toContain('tối đa 10 công việc');
     expect(AI_CHAT_OPERATIONS_SCHEMA.properties.operations.items.properties.type.enum).toEqual(AI_OPERATION_TYPES);
   });
 });

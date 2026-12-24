@@ -9,6 +9,7 @@ import { format, eachDayOfInterval } from 'date-fns';
 import { vi } from 'date-fns/locale';
 import { getLocalDateString, getDaysAgo, getDaysFromNow, isDateOverdue, parseToLocalDateString, todayDate, calendarDate } from '../utils/date';
 import { getBudgetSpent, summarizeTransactions } from '../utils/finance';
+import { summarizeInvestments } from '../../shared/investments';
 import { DataFeedback } from '../components/DataFeedback';
 import { eventTime, getEventOccurrence } from '../utils/calendar';
 import { AiActionPanel } from '../components/AiActionPanel';
@@ -24,7 +25,8 @@ export function Dashboard() {
   const { error: goalsError, refetch: retryGoals } = useTableData<SavingsGoal>('savings_goals');
   const { data: events = [], error: eventError, refetch: retryEvents } = useTableData<Event>('events');
   const { data: debts = [], error: debtError, refetch: retryDebts } = useTableData<Debt>('debts');
-  const { error: investmentError, refetch: retryInvestments } = useTableData<Investment>('investments');
+  const { data: investments = [], error: investmentError, refetch: retryInvestments } = useTableData<Investment>('investments');
+  const portfolio = summarizeInvestments(investments);
   const { data: budgets = [], error: budgetError, refetch: retryBudgets } = useTableData<Budget>('budgets');
 
   const budgetsWithCalculatedSpent = useMemo(() => budgets.map(budget => ({ ...budget, spent: getBudgetSpent(budget, transactions).spent })), [budgets, transactions]);
@@ -114,6 +116,8 @@ export function Dashboard() {
           <p className={`text-2xl font-bold tracking-tight ${savingsRate >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{financeUnavailable ? '—' : `${savingsRate.toFixed(1)}%`}</p>
         </div>
       </div>
+
+      {investments.length > 0 && <section aria-label="Tóm tắt đầu tư" className="lifeos-panel flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5"><div><h2 className="font-semibold text-slate-900 dark:text-white">Đầu tư & lãi ngân hàng</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Giá trị {portfolio.value.toLocaleString('vi-VN')} ₫ · Lãi đã nhận {portfolio.received.toLocaleString('vi-VN')} ₫ · Lãi ước tính chưa nhận {portfolio.pendingAccrued.toLocaleString('vi-VN')} ₫</p></div><Link to="/investments" className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-600 hover:underline dark:text-indigo-400">Mở Đầu tư <ChevronRight className="h-4 w-4" /></Link></section>}
 
       {/* ÁP DỤNG MẢNG CÓ TÍNH TOÁN ĐỂ HIỂN THỊ CẢNH BÁO */}
       {(overdueTasks.length > 0 || debts.some(d => !d.completed && isDateOverdue(d.dueDate)) || budgetsWithCalculatedSpent.some(b => b.limit > 0 && (b.spent / b.limit) >= 0.8)) && (

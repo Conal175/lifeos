@@ -38,6 +38,19 @@ describe('AI operation execution', () => {
     expect(deps.insert).toHaveBeenCalledTimes(3);
   });
 
+  it('synchronizes parent and step completion for AI updates and reopens done tasks when adding steps', async () => {
+    const { deps, data } = setup({ tasks: [{ id: 'task', title: 'Việc có bước', status: 'todo', completed: false, dueDate: day, subtasks: [{ id: 's1', title: 'Bước cũ', completed: false, status: 'todo' }] }] });
+    expect((await applyAiOperations([{ type: 'task.complete', target: 'task' }], deps))[0].status).toBe('saved');
+    expect(data.tasks[0]).toMatchObject({ status: 'done', completed: true, subtasks: [{ id: 's1', completed: true, status: 'done' }] });
+    expect((await applyAiOperations([{ type: 'task.add_steps', target: 'task', steps: ['Bước mới'] }], deps))[0].status).toBe('saved');
+    expect(data.tasks[0]).toMatchObject({ status: 'in_progress', completed: false, completedAt: null, subtasks: [{ id: 's1', completed: true }, { title: 'Bước mới', completed: false, status: 'todo', dueDate: day }] });
+    expect((await applyAiOperations([{ type: 'task.add_steps', target: 'task', steps: ['Bước mới'] }], deps))[0].status).toBe('skipped');
+    expect((await applyAiOperations([{ type: 'task.update', target: 'task', status: 'done' }], deps))[0].status).toBe('saved');
+    expect(data.tasks[0].subtasks.every((step: any) => step.completed && step.status === 'done')).toBe(true);
+    expect((await applyAiOperations([{ type: 'task.complete', target: 'task', completed: false }], deps))[0].status).toBe('saved');
+    expect(data.tasks[0]).toMatchObject({ status: 'todo', completed: false, completedAt: null, subtasks: [{ completed: false, status: 'todo' }, { completed: false, status: 'todo' }] });
+  });
+
   it('checks recurring events and scheduled subtasks, and refuses an event when a selected task failed', async () => {
     const { deps } = setup({ events: [{ id: 'recurring', title: 'Họp tuần', startDate: '2026-12-14T09:00', endDate: '2026-12-14T10:00', recurring: 'weekly' }], tasks: [{ id: 'task', title: 'Công việc', subtasks: [{ id: 's', title: 'Bước có giờ', dueDate: day, startTime: '11:00', endTime: '12:00' }] }] });
     const input = operations({ type: 'event.create', title: 'Trùng lịch lặp', date: day, start: '09:30', end: '10:30' }, { type: 'event.create', title: 'Trùng bước', date: day, start: '11:30', end: '12:30' });
@@ -129,6 +142,15 @@ describe('AI operation execution', () => {
     const input = operations({ type: 'transaction.create', kind: 'expense', amount: 120000, category: 'Ăn uống', date: day }, { type: 'budget.create', name: 'Ăn', limit: 3000000, period: 'month', startDate: day }, { type: 'debt.create', kind: 'owe', person: 'Lan', amount: 500000 }, { type: 'savings.create', name: 'Dự phòng', targetAmount: 10000000 }, { type: 'investment.create', name: 'VNM', kind: 'stock', quantity: 2, avgPrice: 100, currentPrice: 120 }, { type: 'notification.read', target: 'n' }, { type: 'settings.update', theme: 'dark' });
     expect((await applyAiOperations(input, deps)).map(item => item.status)).toEqual(['saved', 'saved', 'saved', 'saved', 'saved', 'saved', 'saved']);
     expect(data.transactions[0]).toMatchObject({ type: 'expense', amount: 120000 }); expect(data.budgets[0]).toMatchObject({ limit: 3000000 }); expect(data.debts[0]).toMatchObject({ paidAmount: 0 }); expect(data.savings_goals[0]).toMatchObject({ current: 0 }); expect(data.investments[0]).toMatchObject({ avgPrice: 100 }); expect(data.notifications[0].read).toBe(true); expect(deps.updateSettings).toHaveBeenCalledWith({ theme: 'dark' });
+  });
+
+  it('previews and saves deposit terms and cumulative bank interest without a cash transaction', async () => {
+    const { deps, data } = setup({}, { access: { ...DEFAULT_AI_WRITE_ACCESS, finance: true } });
+    const input: AiOperation[] = [{ type: 'investment.create', name: 'Sổ', kind: 'deposit', principal: 1000000, annualRate: 5.5, startDate: '2026-01-31', termMonths: 6 }, { type: 'investment.create', name: 'Lãi', kind: 'bank_interest', interestReceived: 250 }];
+    expect((await inspectAiOperations(input, deps)).map(item => item.status)).toEqual(['ready', 'ready']); expect(deps.insert).not.toHaveBeenCalled();
+    expect((await applyAiOperations(input, deps)).map(item => item.status)).toEqual(['saved', 'saved']);
+    expect(data.investments[0]).toMatchObject({ type: 'deposit', quantity: 1, avgPrice: 1000000, currentPrice: 1000000, principal: 1000000, maturityDate: '2026-07-31' });
+    expect(data.investments[1]).toMatchObject({ type: 'bank_interest', principal: 0, interestReceived: 250 }); expect(data.transactions).toBeUndefined();
   });
 
   it('keeps permission settings out of safe updates and validates missing data before writes', async () => {

@@ -6,6 +6,8 @@ import { aiMilestoneId, aiRecordId, aiSubtaskId, findCalendarConflicts, normaliz
 import { eventDate, eventTime, getEventOccurrence } from './calendar';
 import { getDebtPaid, getDebtRemaining, isLinkedTransaction, parsePositiveAmount } from './finance';
 import { getErrorMessage } from './errors';
+import { investmentMaturityDate, investmentTermFields, investmentValidation, isInterestInvestment } from '../../shared/investments';
+import { taskStatusPatch, taskSubtasksPatch } from './tasks';
 
 type Row = Record<string, any>;
 export interface AiOperationOutcome { index: number; status: 'ready' | 'saved' | 'skipped' | 'error' | 'permission'; message?: string; targetId?: string }
@@ -211,7 +213,7 @@ async function run(operations: AiOperation[], deps: AiOperationDependencies, sav
         if (module === 'budget') data = { ...data, name: operation.name, category: operation.category || operation.name, limit: money(operation.limit), spent: 0, period: operation.period, startDate: operation.startDate };
         if (module === 'debt') data = { ...data, type: operation.kind, person: operation.person, amount: money(operation.amount), description: operation.description || '', dueDate: operation.dueDate || null, completed: false, paidAmount: 0 };
         if (module === 'savings') data = { ...data, name: operation.name, icon: '💰', color: '#6366f1', target: money(operation.targetAmount), current: 0, deadline: operation.deadline || null };
-        if (module === 'investment') data = { ...data, name: operation.name, type: operation.kind, quantity: operation.quantity, avgPrice: operation.avgPrice, currentPrice: operation.currentPrice };
+        if (module === 'investment') data = isInterestInvestment(operation.kind) ? { ...data, name: operation.name, type: operation.kind, ...investmentTermFields({ type: operation.kind, principal: operation.principal, annualRate: operation.annualRate, startDate: operation.startDate, maturityDate: operation.maturityDate || investmentMaturityDate(operation.startDate, operation.termMonths), termMonths: operation.termMonths, interestReceived: operation.interestReceived, institution: operation.institution }) } : { ...data, name: operation.name, type: operation.kind, quantity: operation.quantity, avgPrice: operation.avgPrice, currentPrice: operation.currentPrice };
         if (module === 'goal') data = { ...data, title: operation.title, category: operation.category || 'Cá nhân', deadline: operation.deadline || null, milestones: (operation.milestones || []).map(title => ({ id: aiMilestoneId(id, title), title, completed: false })) };
         if (module === 'habit') data = { ...data, name: operation.name, icon: '🎯', color: '#6366f1', frequency: operation.frequency || 'daily', completedDates: [], streak: 0 };
         if (module === 'activity') data = { ...data, name: operation.name, icon: '🏃', color: '#6366f1', unit: operation.unit || 'lần', targetPerDay: operation.targetPerDay ?? 1, logs: [] };
@@ -229,12 +231,13 @@ async function run(operations: AiOperation[], deps: AiOperationDependencies, sav
       if (module === 'task' && verb === 'add_steps') {
         const steps = uniqueAiTitles(operation.steps || [], (current.subtasks || []).map((step: Row) => step.title));
         if (!steps.length) { outcome('skipped', 'Các bước đã có; không tạo trùng.', current.id); continue; }
-        const subtasks = [...(current.subtasks || []), ...steps.map(title => ({ id: aiSubtaskId(current.id, title), title, completed: false, status: 'todo', priority: 'medium' }))];
-        if (save) await deps.update(table, current.id, { subtasks }); current.subtasks = subtasks; outcome(save ? 'saved' : 'ready', save ? `Đã thêm ${steps.length} bước.` : `Sẽ thêm ${steps.length} bước.`, current.id); continue;
+        const subtasks = [...(current.subtasks || []), ...steps.map(title => ({ id: aiSubtaskId(current.id, title), title, completed: false, status: 'todo' as const, priority: 'medium' as const, ...(current.dueDate ? { dueDate: date(current.dueDate) } : {}) }))];
+        const changes = taskSubtasksPatch(current, subtasks, nowString(deps));
+        if (save) await deps.update(table, current.id, changes); Object.assign(current, changes); outcome(save ? 'saved' : 'ready', save ? `Đã thêm ${steps.length} bước.` : `Sẽ thêm ${steps.length} bước.`, current.id); continue;
       }
       if (module === 'task' && verb === 'complete') {
-        const completed = operation.completed ?? true; const status = completed ? 'done' : current.status === 'done' ? 'todo' : current.status || 'todo'; const patch = { completed, status, completedAt: completed ? current.completedAt || nowString(deps) : null };
-        if (fieldsMatch(current, { completed, status })) { outcome('skipped', 'Trạng thái đã giống yêu cầu.', current.id); continue; }
+        const completed = operation.completed ?? true; const status = completed ? 'done' : current.status === 'done' ? 'todo' : current.status || 'todo'; const patch = taskStatusPatch(current, status, nowString(deps));
+        if (fieldsMatch(current, { completed, status }) && fieldsMatch(current, { subtasks: patch.subtasks })) { outcome('skipped', 'Trạng thái đã giống yêu cầu.', current.id); continue; }
         if (save) await deps.update(table, current.id, patch); Object.assign(current, patch); outcome(save ? 'saved' : 'ready', undefined, current.id); continue;
       }
       if (module === 'goal' && verb === 'add_milestones') {
@@ -287,7 +290,7 @@ async function run(operations: AiOperation[], deps: AiOperationDependencies, sav
       }
       if (verb === 'update') {
         let changes: Row = {};
-        if (module === 'task') { changes = patch(operation, ['title', 'description', 'priority', 'status', 'dueDate', 'category', 'assignee', 'estimatedHours']); if (operation.status === 'done') { changes.completed = true; changes.completedAt = current.completedAt || nowString(deps); } else if (operation.status && current.completed) { changes.completed = false; changes.completedAt = null; } }
+        if (module === 'task') { changes = patch(operation, ['title', 'description', 'priority', 'status', 'dueDate', 'category', 'assignee', 'estimatedHours']); if (operation.status) Object.assign(changes, taskStatusPatch(current, operation.status, nowString(deps))); }
         if (module === 'event') { if (operation.title !== undefined) changes.title = operation.title; if (operation.description !== undefined) changes.description = operation.description; if (operation.date || operation.start || operation.end || operation.allDay !== undefined) changes = { ...changes, ...eventFields(operation, current) }; if (operation.taskRef) { const task = taskReference(rows('tasks'), operation.taskRef); if (!task) failed(`Không tìm thấy công việc liên kết “${operation.taskRef}”.`); changes.taskId = task.id; } if (Object.keys(changes).some(field => ['startDate', 'endDate', 'start_time', 'end_time'].includes(field))) { const conflicts = eventConflicts(list, rows('tasks'), { ...operation, date: operation.date || eventDate(current.startDate), start: operation.start || (current.startDate?.includes('T') ? eventTime(current.startDate, '') : undefined), end: operation.end || (current.endDate?.includes('T') ? eventTime(current.endDate, '') : undefined), allDay: operation.allDay ?? !current.startDate?.includes('T') }, current); if (conflicts.length) failed(`Khung giờ trùng ${conflicts.join(', ')}. Hãy sửa giờ hoặc bỏ chọn.`); } }
         if (module === 'note') { changes = patch(operation, ['title', 'content', 'pinned']); if (Object.keys(changes).length) changes.updatedAt = nowString(deps); }
         if (module === 'journal') changes = patch(operation, ['date', 'content', 'mood', 'weight', 'sleepHours', 'locked']);
@@ -295,7 +298,25 @@ async function run(operations: AiOperation[], deps: AiOperationDependencies, sav
         if (module === 'budget') changes = patch(operation, ['name', 'category', 'limit', 'period', 'startDate']);
         if (module === 'debt') { changes = patch(operation, ['person', 'amount', 'description', 'dueDate']); if (operation.kind) changes.type = operation.kind; if (operation.amount !== undefined && operation.amount < getDebtPaid(current as any)) failed('Không thể giảm khoản nợ xuống dưới số tiền đã thanh toán.'); if (operation.kind && operation.kind !== current.type && getDebtPaid(current as any) > 0) failed('Không thể đổi loại khoản nợ đã thanh toán.'); }
         if (module === 'savings') { changes = patch(operation, ['name', 'deadline']); if (operation.targetAmount !== undefined) changes.target = operation.targetAmount; }
-        if (module === 'investment') { changes = patch(operation, ['name', 'quantity', 'avgPrice', 'currentPrice']); if (operation.kind) changes.type = operation.kind; }
+        if (module === 'investment') {
+          const type = operation.kind || current.type;
+          if (operation.kind && isInterestInvestment(operation.kind) !== isInterestInvestment(current.type)) {
+            const switching = operation.kind && isInterestInvestment(operation.kind) ? { type, principal: operation.principal, annualRate: operation.annualRate, startDate: operation.startDate, maturityDate: operation.maturityDate || investmentMaturityDate(operation.startDate, operation.termMonths), termMonths: operation.termMonths, interestReceived: operation.interestReceived, institution: operation.institution } : { type, quantity: operation.quantity, avgPrice: operation.avgPrice, currentPrice: operation.currentPrice };
+            if (isInterestInvestment(type)) { if (type === 'deposit' && (operation.principal === undefined || operation.annualRate === undefined || !operation.startDate || !operation.maturityDate && !investmentMaturityDate(operation.startDate, operation.termMonths))) failed('Nhập tiền gửi, lãi suất, ngày gửi và ngày đáo hạn khi đổi sang sổ tiết kiệm.'); }
+            else if (operation.quantity === undefined || operation.avgPrice === undefined || operation.currentPrice === undefined) failed('Nhập số lượng, giá vốn và giá hiện tại khi đổi sang tài sản thị trường.');
+            const issue = investmentValidation(switching); if (issue) failed(issue);
+            changes = isInterestInvestment(type) ? investmentTermFields(switching) : { ...switching, principal: null, annualRate: null, startDate: null, maturityDate: null, termMonths: null, interestReceived: null, institution: null };
+          } else if (isInterestInvestment(type)) {
+            const fields = patch(operation, ['principal', 'annualRate', 'startDate', 'maturityDate', 'termMonths', 'interestReceived', 'institution']);
+            const merged = { type, principal: current.principal ?? current.avgPrice, annualRate: current.annualRate, startDate: current.startDate, maturityDate: current.maturityDate, termMonths: current.termMonths, interestReceived: current.interestReceived, institution: current.institution, ...fields };
+            if ((fields.termMonths !== undefined || fields.startDate !== undefined) && fields.maturityDate === undefined && merged.termMonths && merged.startDate) { const maturity = investmentMaturityDate(merged.startDate, merged.termMonths); if (maturity) { merged.maturityDate = maturity; fields.maturityDate = maturity; } }
+            const issue = investmentValidation(merged); if (issue) failed(issue);
+            changes = { ...fields, ...(fields.principal !== undefined ? { quantity: 1, avgPrice: fields.principal, currentPrice: fields.principal } : {}) };
+          } else changes = patch(operation, ['quantity', 'avgPrice', 'currentPrice']);
+          if (operation.name !== undefined) changes.name = operation.name;
+          if (operation.kind) changes.type = operation.kind;
+          const issue = !isInterestInvestment(type) ? investmentValidation({ type, quantity: changes.quantity ?? current.quantity, avgPrice: changes.avgPrice ?? current.avgPrice, currentPrice: changes.currentPrice ?? current.currentPrice }) : null; if (issue) failed(issue);
+        }
         if (module === 'goal') { changes = patch(operation, ['title', 'category', 'deadline']); if (operation.milestones) { const existing = current.milestones || []; const next = uniqueAiTitles(operation.milestones, existing.map((item: Row) => item.title)); if (next.length) changes.milestones = [...existing, ...next.map(title => ({ id: aiMilestoneId(current.id, title), title, completed: false }))]; } }
         if (module === 'habit') changes = patch(operation, ['name', 'frequency']);
         if (module === 'activity') changes = patch(operation, ['name', 'unit', 'targetPerDay']);

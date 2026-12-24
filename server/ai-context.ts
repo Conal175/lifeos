@@ -1,4 +1,5 @@
 import { normalizeAiDataAccess, type AiDataAccess } from '../shared/ai-settings.js';
+import { investmentMetrics, isInterestInvestment } from '../shared/investments.js';
 
 export const AI_CONTEXT_CATEGORIES = ['tasks', 'events', 'goals', 'habits', 'activities', 'notes', 'journal', 'transactions', 'budgets', 'debts', 'savings_goals', 'investments', 'notifications', 'savings_movements', 'debt_payments'] as const;
 export type AiContextCategory = typeof AI_CONTEXT_CATEGORIES[number];
@@ -9,8 +10,8 @@ export type ContextFetcher = (input: string | URL | Request, init?: RequestInit)
 type Row = Record<string, unknown>;
 interface Config { label: string; fields: string[]; search: string[]; keywords: string[]; limit: number; focused: number; optional?: boolean }
 const categories: Record<AiContextCategory, Config> = {
-  tasks: { label: 'Công việc', fields: ['title', 'description', 'priority', 'status', 'completed', 'due_date', 'category', 'assignee', 'estimated_hours', 'completed_at'], search: ['title', 'description', 'category', 'assignee', 'due_date'], keywords: ['cong viec', 'viec', 'task', 'to do', 'deadline', 'han', 'uu tien'], limit: 8, focused: 18 },
-  events: { label: 'Lịch và sự kiện', fields: ['title', 'description', 'date', 'end_date', 'start_time', 'end_time', 'recurring'], search: ['title', 'description', 'date', 'end_date'], keywords: ['lich', 'su kien', 'calendar', 'event', 'hen', 'cuoc hop'], limit: 8, focused: 18 },
+  tasks: { label: 'Công việc', fields: ['title', 'description', 'priority', 'status', 'completed', 'due_date', 'category', 'assignee', 'estimated_hours', 'completed_at'], search: ['title', 'description', 'category', 'assignee', 'due_date'], keywords: ['cong viec', 'viec', 'task', 'to do', 'deadline', 'han', 'uu tien', 'ke hoach', 'plan', 'planning'], limit: 8, focused: 18 },
+  events: { label: 'Lịch và sự kiện', fields: ['title', 'description', 'date', 'end_date', 'start_time', 'end_time', 'recurring'], search: ['title', 'description', 'date', 'end_date'], keywords: ['lich', 'su kien', 'calendar', 'event', 'hen', 'cuoc hop', 'ke hoach', 'plan', 'planning'], limit: 8, focused: 18 },
   goals: { label: 'Mục tiêu phát triển', fields: ['title', 'category', 'deadline'], search: ['title', 'category', 'deadline'], keywords: ['muc tieu', 'phat trien', 'milestone', 'goal'], limit: 6, focused: 15 },
   habits: { label: 'Thói quen', fields: ['name', 'frequency', 'streak'], search: ['name', 'frequency'], keywords: ['thoi quen', 'habit', 'chuoi', 'streak'], limit: 6, focused: 15 },
   activities: { label: 'Hoạt động', fields: ['name', 'unit', 'target'], search: ['name', 'unit'], keywords: ['hoat dong', 'tap luyen', 'van dong', 'activity', 'exercise'], limit: 6, focused: 15 },
@@ -20,7 +21,7 @@ const categories: Record<AiContextCategory, Config> = {
   budgets: { label: 'Ngân sách', fields: ['name', 'category', 'limit', 'spent', 'period', 'start_date'], search: ['name', 'category'], keywords: ['ngan sach', 'han muc', 'chi tieu', 'budget'], limit: 6, focused: 15 },
   debts: { label: 'Khoản nợ', fields: ['type', 'amount', 'person', 'description', 'due_date', 'completed', 'paid_amount'], search: ['person', 'description', 'due_date'], keywords: ['no', 'khoan no', 'vay', 'tra no', 'debt', 'loan'], limit: 6, focused: 15 },
   savings_goals: { label: 'Quỹ tiết kiệm', fields: ['name', 'target', 'current', 'deadline'], search: ['name', 'deadline'], keywords: ['quy', 'tiet kiem', 'savings', 'saving', 'fund'], limit: 6, focused: 15 },
-  investments: { label: 'Đầu tư', fields: ['name', 'type', 'quantity', 'buy_price', 'current_price'], search: ['name', 'type'], keywords: ['dau tu', 'co phieu', 'crypto', 'vang', 'danh muc', 'investment', 'portfolio', 'stock', 'gold'], limit: 6, focused: 15 },
+  investments: { label: 'Đầu tư', fields: ['name', 'type', 'quantity', 'buy_price', 'current_price', 'principal', 'annual_rate', 'start_date', 'maturity_date', 'term_months', 'interest_received', 'institution'], search: ['name', 'type', 'institution'], keywords: ['dau tu', 'co phieu', 'chung khoan', 'trai phieu', 'chung chi quy', 'lai ngan hang', 'lai suat', 'so tiet kiem', 'tien gui', 'crypto', 'vang', 'danh muc', 'investment', 'portfolio', 'stock', 'gold', 'deposit', 'bank interest'], limit: 6, focused: 15 },
   notifications: { label: 'Thông báo', fields: ['title', 'message', 'type', 'read', 'created_at'], search: ['title', 'message'], keywords: ['thong bao', 'notification', 'nhac nho'], limit: 4, focused: 10 },
   savings_movements: { label: 'Lịch sử quỹ', fields: ['direction', 'amount', 'date'], search: ['direction', 'date'], keywords: ['lich su quy', 'nap', 'rut', 'quy', 'savings'], limit: 5, focused: 12, optional: true },
   debt_payments: { label: 'Lịch sử nợ', fields: ['amount', 'date'], search: ['date'], keywords: ['lich su no', 'tra no', 'thu no', 'debt'], limit: 5, focused: 12, optional: true },
@@ -154,14 +155,14 @@ function nested(value: unknown, kind: 'subtasks' | 'milestones' | 'logs', limit:
   });
 }
 function linkedName(rows: Row[], id: unknown): string | undefined { return typeof id === 'string' ? text(rows.find(row => row.id === id)?.name, 160) : undefined; }
-function sanitize(table: AiContextCategory, row: Row, config: Config, maps: { habits: Row[]; savings: Row[]; debts: Row[] }, detail: boolean, references = false): Row {
+function sanitize(table: AiContextCategory, row: Row, config: Config, maps: { habits: Row[]; savings: Row[]; debts: Row[] }, detail: boolean, references = false, today?: string): Row {
   const result: Row = {};
   if (references && typeof row.id === 'string' && row.id.length <= 200) result.ref = row.id;
   for (const field of config.fields) {
     const value = row[field];
     if (value === null || value === undefined) continue;
     if (typeof value === 'boolean') result[field] = value;
-    else if (typeof value === 'number' || ['amount', 'limit', 'spent', 'quantity', 'buy_price', 'current_price', 'target', 'current', 'estimated_hours', 'weight', 'sleep_hours', 'paid_amount', 'streak', 'mood'].includes(field)) { const parsed = number(value); if (parsed !== undefined) result[field] = parsed; }
+    else if (typeof value === 'number' || ['amount', 'limit', 'spent', 'quantity', 'buy_price', 'current_price', 'principal', 'annual_rate', 'term_months', 'interest_received', 'target', 'current', 'estimated_hours', 'weight', 'sleep_hours', 'paid_amount', 'streak', 'mood'].includes(field)) { const parsed = number(value); if (parsed !== undefined) result[field] = parsed; }
     else if (typeof value === 'string') { const max = field === 'content' ? detail ? 800 : 400 : field === 'description' || field === 'message' ? 220 : 160; const parsed = text(value, max); if (parsed) result[field] = parsed; }
   }
   if (table === 'tasks' && Array.isArray(row.subtasks)) { result.subtasks = nested(row.subtasks, 'subtasks', 10); if (row.subtasks.length > 10) result.moreSubtasks = row.subtasks.length - 10; }
@@ -171,7 +172,13 @@ function sanitize(table: AiContextCategory, row: Row, config: Config, maps: { ha
   if (table === 'journal' && Array.isArray(row.completed_habits)) result.completedHabits = row.completed_habits.flatMap((id: unknown) => { const name = linkedName(maps.habits, id); return name ? [name] : []; });
   if (table === 'debts' && result.paid_amount === undefined && typeof row.completed === 'boolean') result.paid_amount = row.completed ? number(row.amount) || 0 : 0;
   if (table === 'savings_goals') { const target = number(row.target); const current = number(row.current); if (target !== undefined && current !== undefined) result.remaining = Math.max(0, target - current); }
-  if (table === 'investments') { const quantity = number(row.quantity); const buy = number(row.buy_price); const current = number(row.current_price); if (quantity !== undefined && buy !== undefined) result.costValue = quantity * buy; if (quantity !== undefined && current !== undefined) result.marketValue = quantity * current; }
+  if (table === 'investments') {
+    const quantity = number(row.quantity); const buy = number(row.buy_price); const current = number(row.current_price);
+    if (isInterestInvestment(String(row.type))) {
+      const metrics = investmentMetrics({ type: String(row.type), principal: number(row.principal) ?? buy, annualRate: number(row.annual_rate), startDate: typeof row.start_date === 'string' ? row.start_date : undefined, maturityDate: typeof row.maturity_date === 'string' ? row.maturity_date : undefined, interestReceived: number(row.interest_received) }, today);
+      result.costValue = metrics.capital; result.marketValue = metrics.value; result.receivedInterest = metrics.received; result.estimatedInterest = metrics.pendingAccrued; result.projectedInterest = metrics.pendingProjected;
+    } else { if (quantity !== undefined && buy !== undefined) result.costValue = quantity * buy; if (quantity !== undefined && current !== undefined) result.marketValue = quantity * current; }
+  }
   if (table === 'savings_movements') { const name = linkedName(maps.savings, row.goal_id); if (name) result.goal = name; }
   if (table === 'debt_payments') { const name = typeof row.debt_id === 'string' ? text(maps.debts.find(debt => debt.id === row.debt_id)?.person, 160) : undefined; if (name) result.person = name; }
   return result;
@@ -214,7 +221,7 @@ function buildContext(profile: Row | undefined, data: Partial<Record<AiContextCa
     const limit = detail ? config.focused : config.limit;
     const selected = sortedRows(category, rows, config, queryTokens, today).slice(0, limit);
     if (selected.length < rows.length) truncated = true;
-    sections.push({ category, label: config.label, count: rows.length, items: selected.map(row => sanitize(category, row, config, maps, detail, references)), ...(category === 'transactions' && rows.length ? { summary: transactionSummary(rows, today) } : {}) });
+    sections.push({ category, label: config.label, count: rows.length, items: selected.map(row => sanitize(category, row, config, maps, detail, references, today)), ...(category === 'transactions' && rows.length ? { summary: transactionSummary(rows, today) } : {}) });
   }
   const personal: Row = {};
   const name = text(profile?.full_name, 160); if (name) personal.name = name;

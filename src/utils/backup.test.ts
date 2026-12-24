@@ -61,6 +61,12 @@ describe('Life OS backup parsing', () => {
     expect(result.backup.data.events?.map(row => row.id)).toEqual(['local']); expect(result.warnings.some(warning => warning.includes('sự kiện Google'))).toBe(true);
   });
 
+  it('preserves interest-bearing investments and validates their terms', () => {
+    const result = parseBackup(backup({ investments: [{ id: 's', name: 'Sổ', type: 'deposit', principal: 1000000, annualRate: 5.5, startDate: '2026-01-31', maturityDate: '2026-07-31', termMonths: 6, interestReceived: 25000, institution: 'Ngân hàng' }] }));
+    expect(result.backup.data.investments?.[0]).toMatchObject({ quantity: 1, buy_price: 1000000, current_price: 1000000, principal: 1000000, annual_rate: 5.5, start_date: '2026-01-31', maturity_date: '2026-07-31', term_months: 6, interest_received: 25000, institution: 'Ngân hàng' });
+    expect(() => parseBackup(backup({ investments: [{ id: 'bad', name: 'Sổ', type: 'deposit', principal: 100, annual_rate: 5, start_date: '2026-02-01', maturity_date: '2026-01-01' }] }))).toThrow('sau ngày gửi');
+  });
+
   it('accepts an explicitly empty backup', () => {
     expect(parseBackup(backup({})).total).toBe(0);
     expect(parseBackup(backup({ notes: [] })).counts.notes).toBe(0);
