@@ -17,7 +17,7 @@ afterEach(cleanup);
 
 describe('AI operation preview', () => {
   it('lets users edit and deselect before saving tasks and linked events, without writing on preview', async () => {
-    const { applied, outcomes } = page([{ type: 'task.create', title: 'Soạn báo cáo', steps: ['Thu thập'], dueDate: day }, { type: 'event.create', title: 'Viết báo cáo', taskRef: 'Soạn báo cáo', date: day, start: '09:00', end: '10:00' }, { type: 'note.create', title: 'Ghi chú' }]);
+    const { applied, outcomes } = page([{ type: 'task.create', title: 'Soạn báo cáo', steps: ['Thu thập'], dueDate: day }, { type: 'event.create', title: 'Viết báo cáo', taskRef: 'Soạn báo cáo', date: day, start: '09:00', end: '10:00' }, { type: 'goal.create', title: 'Mục tiêu bỏ chọn' }]);
     await waitFor(() => expect(save().disabled).toBe(false)); expect(db.insert).not.toHaveBeenCalled(); expect(screen.getByRole('heading', { name: 'Công việc' })).toBeTruthy(); expect(screen.getByRole('heading', { name: 'Lịch & sự kiện' })).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Tiêu đề 1'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Tiêu đề 1'), { target: { value: 'Báo cáo cuối' } });
@@ -27,6 +27,12 @@ describe('AI operation preview', () => {
     expect(await screen.findByText(/Đã lưu 2 thao tác/)).toBeTruthy();
     expect(db.insert).toHaveBeenCalledTimes(2); expect(db.rows.tasks[0].title).toBe('Báo cáo cuối'); expect(db.rows.events[0].taskId).toBe(db.rows.tasks[0].id); expect(db.rows.notes).toBeUndefined(); expect(screen.getByRole('link', { name: 'Mở Công việc' }).getAttribute('href')).toBe('/tasks'); expect(screen.getByRole('link', { name: 'Mở Lịch' }).getAttribute('href')).toBe('/calendar');
     expect(applied).toHaveBeenCalledWith([{ type: 'task.create', title: 'Báo cáo cuối', steps: ['Thu thập'], dueDate: day }, { type: 'event.create', title: 'Viết báo cáo', taskRef: 'Báo cáo cuối', date: day, start: '09:00', end: '10:00' }]); expect(outcomes).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ status: 'saved' }), expect.objectContaining({ status: 'saved' })]));
+  });
+
+  it('shows retired Notes as unsupported and does not fetch or write them', async () => {
+    page([{ type: 'note.create', title: 'Ghi chú cũ' }]);
+    await waitFor(() => expect(screen.queryByText(/Đang kiểm tra dữ liệu/)).toBeNull());
+    expect(screen.getByText('Thao tác không được hỗ trợ.')).toBeTruthy(); expect(save().disabled).toBe(true); expect(db.fetch).not.toHaveBeenCalledWith('notes', 'user-1'); expect(db.insert).not.toHaveBeenCalled();
   });
 
   it('requires selection and separate acknowledgment for a sensitive operation and resets acknowledgment after edits', async () => {

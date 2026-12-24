@@ -15,6 +15,8 @@ describe('responsive navigation', () => {
     expect(screen.getByRole('link', { name: 'Tiết kiệm & Đầu tư' }).getAttribute('href')).toBe('/investments');
     expect(screen.queryByRole('link', { name: 'Quỹ tiết kiệm' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Đầu tư' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Ghi chú' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Nhật ký cá nhân' }).getAttribute('href')).toBe('/journal');
     expect(screen.getByRole('link', { name: 'Tổng quan' }).getAttribute('href')).toBe('/dashboard');
     expect(screen.getByRole('link', { name: 'Lịch' }).getAttribute('href')).toBe('/calendar');
     fireEvent.click(screen.getByRole('button', { name: 'Thêm nhanh' }));

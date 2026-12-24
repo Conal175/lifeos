@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AI_CHAT_OPERATIONS_SCHEMA, AI_OPERATION_TYPES, aiOperationGroup, aiOperationInstruction, aiOperationValidation, normalizeAiOperations, parseAiChatOperations, wantsAiOperations } from '../shared/ai-operations';
+import { AI_ACTIVE_OPERATION_TYPES, AI_CHAT_OPERATIONS_SCHEMA, aiOperationGroup, aiOperationInstruction, aiOperationValidation, normalizeAiOperations, parseAiChatOperations, wantsAiOperations } from '../shared/ai-operations';
 
 const task = { type: 'task.create', title: 'Soạn báo cáo', steps: ['Thu thập', 'Thu thập', 'Viết'], priority: 'high', dueDate: '2026-12-21' };
 
@@ -71,6 +71,7 @@ describe('AI chat operation contract', () => {
   it('describes all operations and includes safety and Vietnam time in the provider prompt', () => {
     const prompt = aiOperationInstruction('2026-12-21', '18:30');
     expect(prompt).toContain('Asia/Ho_Chi_Minh'); expect(prompt).toContain('18:30'); expect(prompt).toContain('không tự thực hiện'); expect(prompt).toContain('task.create'); expect(prompt).toContain('savings.movement'); expect(prompt).toContain('luôn đề xuất task.create'); expect(prompt).toContain('có thể bỏ dueDate'); expect(prompt).toContain('tối đa 10 công việc');
-    expect(AI_CHAT_OPERATIONS_SCHEMA.properties.operations.items.properties.type.enum).toEqual(AI_OPERATION_TYPES);
+    expect(AI_CHAT_OPERATIONS_SCHEMA.properties.operations.items.properties.type.enum).toEqual(AI_ACTIVE_OPERATION_TYPES);
+    expect(prompt).not.toContain('note.create'); expect(normalizeAiOperations([{ type: 'note.create', title: 'Cũ' }])).toEqual([]); expect(aiOperationValidation({ type: 'note.create', title: 'Cũ' })).toContain('không được hỗ trợ'); expect(aiOperationValidation({ type: 'journal.create', date: '2026-12-21', content: 'Bài', mood: null })).toBeNull();
   });
 });

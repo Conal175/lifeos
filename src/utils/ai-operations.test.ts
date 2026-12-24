@@ -62,8 +62,8 @@ describe('AI operation execution', () => {
   });
 
   it('refuses ambiguous targets, unsafe linked edits and recurring deletes, and rechecks fresh data on save', async () => {
-    const { deps } = setup({ notes: [{ id: 'n1', title: 'Ghi chú' }, { id: 'n2', title: 'Ghi chú' }], transactions: [{ id: 'tx', description: 'Liên kết', savingsMovementId: 'movement' }], events: [{ id: 'rec', title: 'Họp', startDate: '2026-12-14T09:00', endDate: '2026-12-14T10:00', recurring: 'weekly' }] });
-    const result = await inspectAiOperations(operations({ type: 'note.update', target: 'Ghi chú', content: 'Nội dung' }, { type: 'transaction.delete', target: 'tx' }, { type: 'event.delete', target: 'rec' }), { ...deps, access: { ...DEFAULT_AI_WRITE_ACCESS, finance: true } });
+    const { deps } = setup({ tasks: [{ id: 'n1', title: 'Trùng tên' }, { id: 'n2', title: 'Trùng tên' }], transactions: [{ id: 'tx', description: 'Liên kết', savingsMovementId: 'movement' }], events: [{ id: 'rec', title: 'Họp', startDate: '2026-12-14T09:00', endDate: '2026-12-14T10:00', recurring: 'weekly' }] });
+    const result = await inspectAiOperations(operations({ type: 'task.update', target: 'Trùng tên', description: 'Nội dung' }, { type: 'transaction.delete', target: 'tx' }, { type: 'event.delete', target: 'rec' }), { ...deps, access: { ...DEFAULT_AI_WRITE_ACCESS, finance: true } });
     expect(result[0].message).toContain('2 mục'); expect(result[1].message).toContain('liên kết'); expect(result[2].message).toContain('chuỗi lặp');
     const fresh = setup({}, { fetchRows: vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'exists', title: 'Việc' }]) });
     expect((await inspectAiOperations([{ type: 'task.create', title: 'Việc' }], fresh.deps))[0].status).toBe('ready');
@@ -79,8 +79,8 @@ describe('AI operation execution', () => {
   });
 
   it('blocks bulk deletion while allowing a single explicitly selected deletion', async () => {
-    const { deps } = setup({ notes: [{ id: 'a', title: 'Một' }, { id: 'b', title: 'Hai' }] });
-    const input = operations({ type: 'note.delete', target: 'a' }, { type: 'note.delete', target: 'b' });
+    const { deps } = setup({ tasks: [{ id: 'a', title: 'Một' }, { id: 'b', title: 'Hai' }] });
+    const input = operations({ type: 'task.delete', target: 'a' }, { type: 'task.delete', target: 'b' });
     expect((await inspectAiOperations(input, deps)).map(item => item.status)).toEqual(['ready', 'ready']);
     expect((await applyAiOperations(input, deps)).map(item => item.status)).toEqual(['error', 'error']); expect(deps.remove).not.toHaveBeenCalled();
     expect((await applyAiOperations([input[0]], deps))[0].status).toBe('saved'); expect(deps.remove).toHaveBeenCalledTimes(1);
@@ -118,12 +118,19 @@ describe('AI operation execution', () => {
     expect((await applyAiOperations([{ type: 'task.create', title: 'Không lưu' }], expired.deps))[0].status).toBe('permission'); expect(expired.deps.fetchRows).not.toHaveBeenCalled(); expect(expired.deps.insert).not.toHaveBeenCalled();
   });
 
-  it('supports notes, goals, habits and activity history without duplicating steps or logs', async () => {
+  it('allows distinct journal entries on the same day but deduplicates identical content', async () => {
+    const { deps, data } = setup({ journal: [{ id: 'existing', date: day, content: 'Bài cũ', locked: true }] }, { access: { ...DEFAULT_AI_WRITE_ACCESS, journal: true } });
+    const input: AiOperation[] = [{ type: 'journal.create', date: day, content: 'Bài mới' }, { type: 'journal.create', date: day, content: 'Bài mới' }];
+    expect((await applyAiOperations(input, deps)).map(item => item.status)).toEqual(['saved', 'skipped']); expect(data.journal).toHaveLength(2); expect(data.journal[1]).toMatchObject({ content: 'Bài mới', mood: null, locked: true });
+    expect((await inspectAiOperations([{ type: 'journal.update', target: day, content: 'Không tự chọn' }], deps))[0].message).toContain('2 mục khớp');
+  });
+
+  it('rejects retired Notes operations and supports goals, habits and activity history without duplicating steps or logs', async () => {
     const { deps, data } = setup({ notes: [{ id: 'note', title: 'Ghi chú', content: 'Đoạn cũ' }], goals: [{ id: 'goal', title: 'Mục tiêu', milestones: [{ id: 'm', title: 'Mốc cũ', completed: false }] }], habits: [{ id: 'habit', name: 'Đọc', completedDates: [] }], activities: [{ id: 'activity', name: 'Chạy', logs: [] }] });
     const input = operations({ type: 'note.append', target: 'note', content: 'Đoạn mới' }, { type: 'goal.add_milestones', target: 'goal', milestones: ['Mốc cũ', 'Mốc mới'] }, { type: 'habit.complete', target: 'habit', date: day }, { type: 'activity.log', target: 'activity', date: day, value: 3, note: 'km' });
-    expect((await applyAiOperations(input, deps)).map(item => item.status)).toEqual(['saved', 'saved', 'saved', 'saved']);
-    expect(data.notes[0].content).toBe('Đoạn cũ\n\nĐoạn mới'); expect(data.goals[0].milestones).toHaveLength(2); expect(data.habits[0].completedDates).toEqual([day]); expect(data.activities[0].logs).toEqual([{ date: day, value: 3, note: 'km' }]);
-    expect((await applyAiOperations(input, deps)).map(item => item.status)).toEqual(['skipped', 'skipped', 'skipped', 'skipped']);
+    expect((await applyAiOperations(input, deps)).map(item => item.status)).toEqual(['error', 'saved', 'saved', 'saved']);
+    expect(data.notes[0].content).toBe('Đoạn cũ'); expect(data.goals[0].milestones).toHaveLength(2); expect(data.habits[0].completedDates).toEqual([day]); expect(data.activities[0].logs).toEqual([{ date: day, value: 3, note: 'km' }]);
+    expect((await applyAiOperations(input, deps)).map(item => item.status)).toEqual(['error', 'skipped', 'skipped', 'skipped']);
   });
 
   it('uses finance RPCs, idempotent request IDs and refuses overdrawn or overpaid amounts', async () => {

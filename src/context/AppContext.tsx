@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useRef, useCallback } from 'react';
 import { User } from '../types';
 import { supabase, onAuthStateChange, signOut as supabaseSignOut, fetchUserProfile, updateUserProfile, SupabaseUser } from '../lib/supabase';
+import { clearJournalDrafts } from '../utils/journal';
 
 interface AppContextType {
   user: User | null;
@@ -82,6 +83,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const { data: { subscription } } = onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT') {
+        clearJournalDrafts(sessionUserRef.current?.id);
         if (mounted.current) {
           sessionUserRef.current = null; fetchedUserId.current = null; profileRequest.current = null;
           setUser(null); setProfileError(null); setPreferenceError(null); setIsLoading(false);
@@ -98,6 +100,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // ĐÃ VÁ LỖI: Hàm logout cần reset state thủ công để đảm bảo an toàn
   const logout = async () => {
+    clearJournalDrafts(user?.id || sessionUserRef.current?.id);
     await supabaseSignOut();
     sessionUserRef.current = null; fetchedUserId.current = null; profileRequest.current = null;
     setUser(null); setProfileError(null); setPreferenceError(null);

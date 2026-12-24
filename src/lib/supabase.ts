@@ -150,7 +150,7 @@ export function fromDbFormat(tableName: string, dbData: any) {
   }
   if (tableName === 'journal') {
     if (obj.images !== undefined) { obj.attachments = obj.images; delete obj.images; }
-    if (obj.is_private !== undefined) { obj.locked = obj.is_private; delete obj.is_private; }
+    obj.locked = obj.is_private !== false; delete obj.is_private;
   }
   if (tableName === 'events' && obj.date) {
     const endDate = obj.endDate || obj.date;
@@ -192,14 +192,16 @@ export async function fetchUserData<T>(tableName: string, userId: string, dateCo
   if (!isSupabaseConfigured()) throw new Error('SUPABASE_NOT_CONFIGURED');
   const columnMap: Record<string, string> = { startDate: tableName === 'events' ? 'date' : 'start_date', endDate: 'end_date', dueDate: 'due_date', createdAt: 'created_at' };
   const dbDateColumn = dateColumn ? columnMap[dateColumn] || dateColumn : undefined;
-  if (tableName === 'transactions' && !dbDateColumn) {
+  if ((tableName === 'transactions' || tableName === 'journal') && !dbDateColumn) {
     const rows: any[] = [];
     const pageSize = 500;
     for (let offset = 0; ; offset += pageSize) {
-      const { data, error } = await supabase.from(tableName).select('*').eq('user_id', userId).order('date', { ascending: false }).order('id', { ascending: true }).range(offset, offset + pageSize - 1);
+      let page = supabase.from(tableName).select('*').eq('user_id', userId).order('date', { ascending: false });
+      if (tableName === 'journal') page = page.order('created_at', { ascending: false, nullsFirst: false });
+      const { data, error } = await page.order('id', { ascending: true }).range(offset, offset + pageSize - 1);
       if (error) throw error;
-      const page = data || []; rows.push(...page);
-      if (page.length < pageSize) return rows.map(item => fromDbFormat(tableName, item)) as T[];
+      const batch = data || []; rows.push(...batch);
+      if (batch.length < pageSize) return rows.map(item => fromDbFormat(tableName, item)) as T[];
     }
   }
   let query = supabase.from(tableName).select('*').eq('user_id', userId);

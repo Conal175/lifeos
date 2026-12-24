@@ -234,11 +234,12 @@ export interface Journal {
   userId: string;
   date: string;
   content: string;
-  mood: number;
+  mood?: number | null;
   attachments: string[];
   locked: boolean;
-  weight?: number;
-  sleepHours?: number;
+  weight?: number | null;
+  sleepHours?: number | null;
+  createdAt?: string;
   completedHabits?: string[]; // habit IDs completed that day
 }
 

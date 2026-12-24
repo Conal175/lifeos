@@ -12,7 +12,6 @@ import { Budgets } from './pages/Budgets';
 import { LegacySavingsRedirect, SavingsInvestments } from './pages/SavingsInvestments';
 import { Tasks } from './pages/Tasks';
 import { CalendarPage } from './pages/Calendar';
-import { Notes } from './pages/Notes';
 import { JournalPage } from './pages/Journal';
 import { Reports } from './pages/Reports';
 import { Settings } from './pages/Settings';
@@ -88,7 +87,7 @@ function AppRoutes() {
       <Route path="/investments" element={<ProtectedRoute><SavingsInvestments /></ProtectedRoute>} />
       <Route path="/tasks" element={<ProtectedRoute><Tasks /></ProtectedRoute>} />
       <Route path="/calendar" element={<ProtectedRoute><CalendarPage /></ProtectedRoute>} />
-      <Route path="/notes" element={<ProtectedRoute><Notes /></ProtectedRoute>} />
+      <Route path="/notes" element={<Navigate to="/journal" replace />} />
       <Route path="/journal" element={<ProtectedRoute><JournalPage /></ProtectedRoute>} />
       <Route path="/self-development" element={<ProtectedRoute><SelfDevelopment /></ProtectedRoute>} />
       <Route path="/reports" element={<ProtectedRoute><Reports /></ProtectedRoute>} />

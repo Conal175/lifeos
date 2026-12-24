@@ -3,9 +3,12 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, ErrorBoundary } from './App';
 
-vi.mock('./context/AppContext', () => ({ AppProvider: ({ children }: { children: ReactNode }) => children, useApp: () => ({ isAuthenticated: false, isLoading: false }) }));
+const state = vi.hoisted(() => ({ authenticated: false }));
+vi.mock('./context/AppContext', () => ({ AppProvider: ({ children }: { children: ReactNode }) => children, useApp: () => ({ isAuthenticated: state.authenticated, isLoading: false, user: state.authenticated ? { id: 'user' } : null }) }));
+vi.mock('./components/Layout', () => ({ Layout: ({ children }: { children: ReactNode }) => children }));
+vi.mock('./pages/Journal', () => ({ JournalPage: () => <h1>Nhật ký cá nhân</h1> }));
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); state.authenticated = false; });
 
 describe('production routing', () => {
   it('keeps the public homepage at / and exposes the legal links without a redirect', () => {
@@ -16,6 +19,16 @@ describe('production routing', () => {
     expect(screen.getByText(/Life OS giúp bạn quản lý công việc, lịch, tài chính cá nhân/)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Chính sách quyền riêng tư' }).getAttribute('href')).toBe('/privacy');
     expect(screen.getByRole('link', { name: 'Điều khoản sử dụng' }).getAttribute('href')).toBe('/terms');
+  });
+
+  it('redirects the retired notes route to journal', () => {
+    state.authenticated = true; window.history.replaceState({}, '', '/notes');
+    render(<App />);
+    expect(window.location.pathname).toBe('/journal'); expect(screen.getByRole('heading', { name: 'Nhật ký cá nhân' })).toBeTruthy();
+  });
+
+  it('keeps the retired notes route protected when signed out', () => {
+    window.history.replaceState({}, '', '/notes'); render(<App />); expect(window.location.pathname).toBe('/auth');
   });
 });
 

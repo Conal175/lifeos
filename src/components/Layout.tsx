@@ -41,7 +41,6 @@ const navGroups: NavGroup[] = [
     label: 'Nhật ký',
     icon: BookOpen,
     children: [
-      { label: 'Ghi chú', path: '/notes', emoji: '📝' },
       { label: 'Nhật ký cá nhân', path: '/journal', emoji: '📔' },
     ],
   },

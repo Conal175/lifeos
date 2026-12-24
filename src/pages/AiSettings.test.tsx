@@ -105,6 +105,7 @@ describe('AI settings', () => {
   it('keeps write permissions independent and only enables locked journal when both gates are set', async () => {
     page();
     expect((screen.getByRole('switch', { name: 'Cho phép AI ghi: Công việc' }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByRole('switch', { name: 'Cho phép AI ghi: Ghi chú' })).toBeNull();
     expect((screen.getByRole('switch', { name: 'Cho phép AI ghi: Tài chính' }) as HTMLInputElement).checked).toBe(false);
     expect((screen.getByRole('switch', { name: 'Cho phép AI ghi: Nhật ký' }) as HTMLInputElement).checked).toBe(false);
     expect((screen.getByRole('switch', { name: 'Cho phép sửa/xóa nhật ký khóa' }) as HTMLInputElement).disabled).toBe(true);

@@ -9,7 +9,7 @@ export function tableQueryKey(tableName: string, userId?: string, dateColumn?: s
   return [tableName, userId ?? null, dateColumn ?? null, dateColumn ? daysLimit ?? 30 : null] as const;
 }
 
-export function useTableData<T>(tableName: string, dateColumn?: string, daysLimit?: number) {
+export function useTableData<T>(tableName: string, dateColumn?: string, daysLimit?: number, enabled = true) {
   const { user } = useApp();
   const queryClient = useQueryClient();
   const scope = [tableName, user?.id] as const;
@@ -18,7 +18,7 @@ export function useTableData<T>(tableName: string, dateColumn?: string, daysLimi
   const query = useQuery({
     queryKey: tableQueryKey(tableName, user?.id, dateColumn, daysLimit),
     queryFn: () => fetchUserData<T>(tableName, user!.id, dateColumn, daysLimit),
-    enabled: !!user?.id,
+    enabled: !!user?.id && enabled,
     staleTime: 5 * 60 * 1000,
     retry: false,
   });

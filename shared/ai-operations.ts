@@ -18,12 +18,13 @@ export const AI_OPERATION_TYPES = [
 ] as const;
 
 export type AiOperationType = typeof AI_OPERATION_TYPES[number];
+export const AI_ACTIVE_OPERATION_TYPES = AI_OPERATION_TYPES.filter(type => !type.startsWith('note.'));
 export type AiOperationGroup = 'tasks' | 'calendar' | 'notes' | 'journal' | 'finance' | 'development' | 'notifications' | 'settings';
 export type AiOperationField = 'target' | 'title' | 'name' | 'description' | 'content' | 'date' | 'start' | 'end' | 'dueDate' | 'deadline' | 'priority' | 'status' | 'category' | 'assignee' | 'estimatedHours' | 'steps' | 'milestones' | 'milestone' | 'completed' | 'frequency' | 'unit' | 'targetPerDay' | 'value' | 'note' | 'mood' | 'weight' | 'sleepHours' | 'locked' | 'pinned' | 'allDay' | 'amount' | 'limit' | 'targetAmount' | 'period' | 'startDate' | 'kind' | 'person' | 'direction' | 'createTransaction' | 'quantity' | 'avgPrice' | 'currentPrice' | 'principal' | 'annualRate' | 'maturityDate' | 'termMonths' | 'interestReceived' | 'institution' | 'tags' | 'taskRef' | 'theme' | 'language' | 'currency' | 'fiscalYearStart';
 export interface AiOperation {
   type: AiOperationType; target?: string; title?: string; name?: string; description?: string; content?: string;
   date?: string; start?: string; end?: string; dueDate?: string; deadline?: string; priority?: 'low' | 'medium' | 'high' | 'urgent'; status?: 'todo' | 'in_progress' | 'review' | 'done'; category?: string; assignee?: string; estimatedHours?: number;
-  steps?: string[]; milestones?: string[]; milestone?: string; completed?: boolean; frequency?: 'daily' | 'weekly'; unit?: string; targetPerDay?: number; value?: number; note?: string; mood?: number; weight?: number; sleepHours?: number; locked?: boolean; pinned?: boolean; allDay?: boolean;
+  steps?: string[]; milestones?: string[]; milestone?: string; completed?: boolean; frequency?: 'daily' | 'weekly'; unit?: string; targetPerDay?: number; value?: number; note?: string; mood?: number | null; weight?: number; sleepHours?: number; locked?: boolean; pinned?: boolean; allDay?: boolean;
   amount?: number; limit?: number; targetAmount?: number; period?: 'week' | 'month'; startDate?: string; kind?: 'income' | 'expense' | 'transfer' | 'owe' | 'owed' | InvestmentType; person?: string; direction?: 'deposit' | 'withdraw'; createTransaction?: boolean; quantity?: number; avgPrice?: number; currentPrice?: number; principal?: number; annualRate?: number; maturityDate?: string; termMonths?: number; interestReceived?: number; institution?: string; tags?: string[]; taskRef?: string;
   theme?: 'light' | 'dark'; language?: 'vi' | 'en' | 'zh'; currency?: string; fiscalYearStart?: number;
 }
@@ -124,11 +125,12 @@ export function aiOperationKindOptions(type: AiOperationType): readonly string[]
 export function normalizeAiOperations(value: unknown): AiOperation[] {
   if (!Array.isArray(value)) return [];
   return value.slice(0, 20).flatMap(item => {
-    if (!object(item) || !AI_OPERATION_TYPES.includes(item.type as AiOperationType)) return [];
+    if (!object(item) || !AI_ACTIVE_OPERATION_TYPES.includes(item.type as AiOperationType)) return [];
     const type = item.type as AiOperationType;
     const result: Record<string, unknown> = { type };
     for (const field of AI_OPERATION_FORM_FIELDS[type]) {
       const value = item[field];
+      if (field === 'mood' && type.startsWith('journal.') && value === null) { result[field] = null; continue; }
       if (value === undefined || value === null || value === '') continue;
       if (stringFields.has(field)) { const parsed = text(value, field === 'content' ? 4000 : field === 'description' || field === 'note' ? 1000 : 160); if (parsed !== undefined) result[field] = parsed; }
       else if (dateFields.has(field)) { if (isAiDate(value)) result[field] = value; }
@@ -149,7 +151,7 @@ export function parseAiChatOperations(raw: string): AiChatOperations | null {
     const value: unknown = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''));
     if (!object(value) || typeof value.reply !== 'string' || !value.reply.trim()) return null;
     if (!Array.isArray(value.operations)) return null;
-    if (Array.isArray(value.operations) && value.operations.some(item => !object(item) || !AI_OPERATION_TYPES.includes(item.type as AiOperationType))) return null;
+    if (Array.isArray(value.operations) && value.operations.some(item => !object(item) || !AI_ACTIVE_OPERATION_TYPES.includes(item.type as AiOperationType))) return null;
     return { reply: value.reply.trim(), operations: normalizeAiOperations(value.operations) };
   } catch { return null; }
 }
@@ -159,7 +161,7 @@ export function aiOperationTitle(operation: AiOperation): string {
 }
 
 export function aiOperationValidation(operation: AiOperation): string | null {
-  if (!AI_OPERATION_TYPES.includes(operation.type)) return 'Thao tác không được hỗ trợ.';
+  if (!AI_ACTIVE_OPERATION_TYPES.includes(operation.type)) return 'Thao tác không được hỗ trợ.';
   const [module, action] = operation.type.split('.');
   if (action !== 'create' && operation.type !== 'settings.update' && !operation.target?.trim()) return 'Hãy chỉ rõ mục hiện có bằng tên hoặc ID.';
   if (module === 'task' && action === 'create' && !operation.title?.trim()) return 'Nhập tiêu đề công việc.';
@@ -204,7 +206,7 @@ export function aiOperationValidation(operation: AiOperation): string | null {
   if (operation.targetAmount !== undefined && (operation.targetAmount <= 0 || Math.abs(operation.targetAmount * 100 - Math.round(operation.targetAmount * 100)) > 0.000001)) return 'Mục tiêu tiền phải lớn hơn 0 và tối đa 2 chữ số thập phân.';
   for (const field of AI_OPERATION_FORM_FIELDS[operation.type]) {
     const value = operation[field]; const definition = AI_OPERATION_FIELDS[field];
-    if (value === undefined) continue;
+    if (value === undefined || (field === 'mood' && value === null)) continue;
     if (definition.kind === 'number' && (typeof value !== 'number' || !Number.isFinite(value) || value < (definition.min ?? 0) || value > (definition.max ?? 1e12) || (['mood', 'fiscalYearStart', 'termMonths'].includes(field) && !Number.isInteger(value)))) return `${definition.label}: giá trị không hợp lệ.`;
     if (definition.kind === 'date' && !isAiDate(value)) return `${definition.label}: ngày không hợp lệ.`;
     if (definition.kind === 'time' && !time(value)) return `${definition.label}: giờ không hợp lệ.`;
@@ -233,7 +235,7 @@ export function wantsAiOperations(value: string, previous: readonly { role: stri
 }
 
 export function aiOperationInstruction(today: string, time?: string): string {
-  const fields = Object.entries(AI_OPERATION_FORM_FIELDS).map(([type, fields]) => `${type}: ${fields.join(', ')}`).join('\n');
+  const fields = Object.entries(AI_OPERATION_FORM_FIELDS).filter(([type]) => AI_ACTIVE_OPERATION_TYPES.includes(type as AiOperationType)).map(([type, fields]) => `${type}: ${fields.join(', ')}`).join('\n');
   return `Bạn đang hỗ trợ thao tác Life OS. Trả JSON hợp lệ duy nhất, không markdown: {"reply":"...","operations":[]}. reply ngắn gọn bằng tiếng Việt trừ khi người dùng chọn ngôn ngữ khác. operations chỉ chứa đề xuất có cấu trúc, không tự thực hiện hoặc tuyên bố đã lưu. Không dùng SQL, không tạo mã, không gọi công cụ. Mọi thao tác chỉ được lưu sau khi người dùng xác nhận trong ứng dụng. Nếu người dùng chỉ gợi ý hoặc phân tích, không tự ghi; nếu họ nói không tạo/lưu hoặc chỉ đề xuất mà không muốn lưu, operations phải rỗng. Khi họ yêu cầu lập kế hoạch hoặc biến kế hoạch thành công việc, nếu đã có đủ thông tin thì luôn đề xuất task.create cho từng công việc cụ thể, có thể thực hiện, kèm steps ngắn khi hữu ích; không chỉ trả danh sách trong reply. Nếu kế hoạch còn mơ hồ, hỏi tối đa 2 câu cần thiết và trả operations rỗng cho đến khi có đủ thông tin. Trong reply, nói rõ họ có thể sửa, bỏ chọn và bấm xác nhận để lưu công việc; không tuyên bố đã lưu. Nếu thiếu dữ liệu bắt buộc (ví dụ số tiền, ngày, giờ, mục cần sửa), hỏi trong reply và không tạo thao tác thiếu dữ liệu. Không bịa dữ liệu cá nhân, số tiền, hạn nợ, tiến độ, lịch bận hoặc ngày. Nếu không có dữ liệu cá nhân được cấp quyền, không giả định đã biết công việc/lịch hiện có. Hôm nay ở Việt Nam (Asia/Ho_Chi_Minh): ${today}${time ? `; giờ hiện tại ${time}` : ''}. Nếu người dùng nói hôm nay/ngày mai, dùng ngày tương ứng cho công việc; nếu không nói ngày cho công việc chung thì có thể bỏ dueDate, không bịa hạn. Với kế hoạch tuần/tháng hoặc nhiều tuần, có thể dùng ngày trong khoảng người dùng nêu nếu đủ thông tin, tối đa 10 công việc; nếu lập kế hoạch ngày, tối đa 5 công việc ưu tiên. Mỗi công việc có steps cụ thể khi có ích; không biến mọi bước thành công việc riêng nếu chúng thuộc cùng đầu việc. Chỉ đề xuất event.create nếu người dùng muốn đặt lịch hoặc yêu cầu tạo kế hoạch kèm lịch; sự kiện cần ngày/giờ rõ, nếu thiếu thì hỏi, không bịa. Không đề xuất giờ đã qua trong hôm nay trừ khi người dùng yêu cầu rõ. Đặt taskRef bằng đúng title của task.create cùng phản hồi để liên kết sự kiện. Khi sửa mục hiện có, target phải là tên chính xác hoặc ID có trong dữ liệu; nếu không chắc hoặc nhiều mục cùng tên, hỏi lại; không tự chọn. Với nhật ký, target là ngày YYYY-MM-DD hoặc ID; không tự mở khóa, sửa/xóa nhật ký khóa hoặc gửi nội dung khóa nếu chưa có quyền. Với giao dịch, target là ID hoặc mô tả chính xác nếu có. Không tự chuyển tiền, đặt lệnh, mua/bán đầu tư, gửi email/push, đổi email/mật khẩu hoặc xóa hàng loạt. Nếu người dùng yêu cầu chuyển tiền thực tế, đặt lệnh, mua/bán đầu tư, gửi email/push hoặc xóa hàng loạt, giải thích không hỗ trợ và trả operations rỗng; chỉ ghi giao dịch nội bộ khi họ yêu cầu rõ ghi nhận trong ứng dụng. Chỉ đề xuất xóa một mục khi người dùng chỉ rõ; không đề xuất nhiều mục xóa cùng lúc. Với nợ/quỹ, createTransaction mặc định false trừ khi người dùng yêu cầu rõ tạo giao dịch liên kết. Với settings.update chỉ dùng theme, language, currency, fiscalYearStart; không đổi quyền AI. Các loại và trường được phép (chỉ dùng trường phù hợp):\n${fields}\nkind cho giao dịch: income, expense, transfer; cho nợ: owe, owed; cho đầu tư: stock, crypto, gold, bond, fund, deposit, bank_interest, other. Với deposit nhập principal, annualRate, startDate và maturityDate hoặc termMonths; bank_interest có thể chỉ ghi interestReceived nếu không có gốc/lãi suất. Mỗi thao tác phải có type hợp lệ; không thêm trường ngoài danh sách.`;
 }
 
@@ -245,6 +247,7 @@ const fieldSchema = (field: AiOperationField): Record<string, unknown> => {
   if (field === 'kind') return { type: 'STRING', enum: ['income', 'expense', 'transfer', 'owe', 'owed', ...INVESTMENT_TYPES] };
   return { type: 'STRING', ...(definition.options ? { enum: definition.options } : {}) };
 };
+const activeFields = new Set(AI_ACTIVE_OPERATION_TYPES.flatMap(type => AI_OPERATION_FORM_FIELDS[type]));
 export const AI_CHAT_OPERATIONS_SCHEMA = {
-  type: 'OBJECT', properties: { reply: { type: 'STRING' }, operations: { type: 'ARRAY', items: { type: 'OBJECT', properties: { type: { type: 'STRING', enum: AI_OPERATION_TYPES }, ...Object.fromEntries(Object.keys(AI_OPERATION_FIELDS).map(field => [field, fieldSchema(field as AiOperationField)])) }, required: ['type'] } } }, required: ['reply', 'operations'],
+  type: 'OBJECT', properties: { reply: { type: 'STRING' }, operations: { type: 'ARRAY', items: { type: 'OBJECT', properties: { type: { type: 'STRING', enum: AI_ACTIVE_OPERATION_TYPES }, ...Object.fromEntries([...activeFields].map(field => [field, fieldSchema(field)])) }, required: ['type'] } } }, required: ['reply', 'operations'],
 } as const;

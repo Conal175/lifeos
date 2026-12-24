@@ -1,7 +1,7 @@
 import { normalizeAiDataAccess, type AiDataAccess } from '../shared/ai-settings.js';
 import { investmentMetrics, isInterestInvestment } from '../shared/investments.js';
 
-export const AI_CONTEXT_CATEGORIES = ['tasks', 'events', 'goals', 'habits', 'activities', 'notes', 'journal', 'transactions', 'budgets', 'debts', 'savings_goals', 'investments', 'notifications', 'savings_movements', 'debt_payments'] as const;
+export const AI_CONTEXT_CATEGORIES = ['tasks', 'events', 'goals', 'habits', 'activities', 'journal', 'transactions', 'budgets', 'debts', 'savings_goals', 'investments', 'notifications', 'savings_movements', 'debt_payments'] as const;
 export type AiContextCategory = typeof AI_CONTEXT_CATEGORIES[number];
 export interface AiContextSummary { categories: AiContextCategory[]; records: number; scanned: number; truncated: boolean; incomplete: boolean; lockedJournal: 'excluded' | 'included'; unavailable: AiContextCategory[] }
 export interface AiPersonalContext { prompt: string; summary: AiContextSummary }
@@ -15,7 +15,6 @@ const categories: Record<AiContextCategory, Config> = {
   goals: { label: 'Mục tiêu phát triển', fields: ['title', 'category', 'deadline'], search: ['title', 'category', 'deadline'], keywords: ['muc tieu', 'phat trien', 'milestone', 'goal'], limit: 6, focused: 15 },
   habits: { label: 'Thói quen', fields: ['name', 'frequency', 'streak'], search: ['name', 'frequency'], keywords: ['thoi quen', 'habit', 'chuoi', 'streak'], limit: 6, focused: 15 },
   activities: { label: 'Hoạt động', fields: ['name', 'unit', 'target'], search: ['name', 'unit'], keywords: ['hoat dong', 'tap luyen', 'van dong', 'activity', 'exercise'], limit: 6, focused: 15 },
-  notes: { label: 'Ghi chú', fields: ['title', 'content', 'pinned', 'updated_at', 'created_at'], search: ['title', 'content'], keywords: ['ghi chu', 'notes', 'note', 'y tuong'], limit: 5, focused: 12 },
   journal: { label: 'Nhật ký', fields: ['date', 'content', 'mood', 'weight', 'sleep_hours', 'is_private'], search: ['content', 'date'], keywords: ['nhat ky', 'cam xuc', 'tam trang', 'giac ngu', 'can nang', 'journal', 'mood', 'sleep', 'weight'], limit: 5, focused: 12 },
   transactions: { label: 'Giao dịch', fields: ['type', 'amount', 'category', 'description', 'date', 'transfer_direction'], search: ['category', 'description', 'date', 'type'], keywords: ['giao dich', 'thu chi', 'chi tieu', 'thu nhap', 'tai chinh', 'ngan sach', 'transaction', 'finance', 'income', 'expense'], limit: 6, focused: 15 },
   budgets: { label: 'Ngân sách', fields: ['name', 'category', 'limit', 'spent', 'period', 'start_date'], search: ['name', 'category'], keywords: ['ngan sach', 'han muc', 'chi tieu', 'budget'], limit: 6, focused: 15 },
@@ -122,7 +121,6 @@ function sortedRows(table: AiContextCategory, rows: Row[], config: Config, query
       const priority = (row: Row) => ({ urgent: 0, high: 1, medium: 2, low: 3 } as Record<string, number>)[String(row.priority)] ?? 4;
       const urgent = priority(left) - priority(right); if (urgent) return urgent;
     }
-    if (table === 'notes' && Boolean(left.pinned) !== Boolean(right.pinned)) return left.pinned ? -1 : 1;
     if (table === 'events') {
       const a = rowDate(left); const b = rowDate(right);
       const upcomingA = a >= today; const upcomingB = b >= today;

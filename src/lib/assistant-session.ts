@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { AI_OPERATION_TYPES, aiOperationSensitive, type AiOperation } from '../../shared/ai-operations';
+import { AI_ACTIVE_OPERATION_TYPES, aiOperationSensitive, type AiOperation } from '../../shared/ai-operations';
 import { DEFAULT_GEMINI_MODEL } from '../../shared/ai-settings';
 import type { AiOperationOutcome } from '../utils/ai-operations';
 import type { AiContextSummary, ChatMessage } from './ai';
@@ -49,7 +49,7 @@ const id = assistantRequestId;
 const owner = (userId?: string) => userId || 'anonymous';
 const key = (userId: string) => `${PREFIX}${userId}`;
 const indexes = (value: unknown, length: number): number[] => Array.isArray(value) ? [...new Set(value.filter((item): item is number => Number.isInteger(item) && item >= 0 && item < length))] : [];
-const operation = (value: unknown): value is AiOperation => object(value) && typeof value.type === 'string' && AI_OPERATION_TYPES.includes(value.type as AiOperation['type']);
+const operation = (value: unknown): value is AiOperation => object(value) && typeof value.type === 'string' && AI_ACTIVE_OPERATION_TYPES.includes(value.type as AiOperation['type']);
 const operations = (value: unknown): AiOperation[] => Array.isArray(value) ? value.filter(operation) : [];
 const historyStatuses = new Set(['proposed', 'dismissed', 'ready', 'saved', 'skipped', 'error', 'permission']);
 const outcomeStatuses = new Set(['ready', 'saved', 'skipped', 'error', 'permission']);
@@ -84,7 +84,7 @@ function hydrate(value: unknown, live = false): AssistantSessionState {
   const items = operations(value.operations);
   const operationHistory: OperationHistory[] = Array.isArray(value.operationHistory) ? value.operationHistory.flatMap(item => {
     if (!object(item) || !Number.isInteger(item.id) || !Array.isArray(item.items)) return [];
-    const entries = item.items.filter((entry): entry is OperationHistory['items'][number] => object(entry) && typeof entry.type === 'string' && AI_OPERATION_TYPES.includes(entry.type as AiOperation['type']) && typeof entry.status === 'string' && historyStatuses.has(entry.status));
+    const entries = item.items.filter((entry): entry is OperationHistory['items'][number] => object(entry) && typeof entry.type === 'string' && AI_ACTIVE_OPERATION_TYPES.includes(entry.type as AiOperation['type']) && typeof entry.status === 'string' && historyStatuses.has(entry.status));
     return [{ id: Number(item.id), items: entries }];
   }).slice(-10) : [];
   const context = value.contextSummary;

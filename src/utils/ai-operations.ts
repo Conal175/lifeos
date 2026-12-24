@@ -22,7 +22,7 @@ export interface AiOperationDependencies {
   refreshPermissions?: () => Promise<{ access?: Partial<AiWriteAccess>; readAccess?: AiDataAccess; settings?: Record<string, unknown> } | null>; now?: () => Date;
 }
 
-const tables: Record<string, string> = { task: 'tasks', event: 'events', note: 'notes', journal: 'journal', transaction: 'transactions', budget: 'budgets', debt: 'debts', savings: 'savings_goals', investment: 'investments', goal: 'goals', habit: 'habits', activity: 'activities', notification: 'notifications' };
+const tables: Record<string, string> = { task: 'tasks', event: 'events', journal: 'journal', transaction: 'transactions', budget: 'budgets', debt: 'debts', savings: 'savings_goals', investment: 'investments', goal: 'goals', habit: 'habits', activity: 'activities', notification: 'notifications' };
 const tableOf = (operation: AiOperation): string | undefined => tables[operation.type.split('.')[0]];
 const key = (operation: AiOperation): string => operation.type.split('.')[0];
 const action = (operation: AiOperation): string => operation.type.split('.')[1];
@@ -103,7 +103,7 @@ function duplicate(rows: Row[], operation: AiOperation): Row | undefined {
   if (module === 'task' || module === 'goal') return rows.find(row => same(row.title, operation.title));
   if (module === 'habit' || module === 'activity' || module === 'savings' || module === 'budget') return rows.find(row => same(row.name, operation.name));
   if (module === 'note') return rows.find(row => same(row.title, operation.title) && (operation.content === undefined || equal(row.content, operation.content)));
-  if (module === 'journal') return rows.find(row => date(row.date) === operation.date);
+  if (module === 'journal') return rows.find(row => date(row.date) === operation.date && equal(row.content || '', operation.content || ''));
   if (module === 'investment') return rows.find(row => same(row.name, operation.name) && row.type === operation.kind);
   if (module === 'debt') return rows.find(row => same(row.person, operation.person) && row.type === operation.kind && Number(row.amount) === operation.amount && date(row.dueDate) === (operation.dueDate || '') && equal(row.description || '', operation.description || ''));
   if (module === 'transaction') return rows.find(row => row.type === operation.kind && Number(row.amount) === operation.amount && same(row.category, operation.category) && date(row.date) === operation.date && equal(row.description || '', operation.description || ''));
@@ -115,7 +115,7 @@ function createScope(operation: AiOperation): string {
   const module = key(operation);
   if (module === 'task' || module === 'goal' || module === 'habit' || module === 'activity' || module === 'savings' || module === 'budget') return normalizeAiTitle(operation.title || operation.name || '');
   if (module === 'note') return `${normalizeAiTitle(operation.title || '')}|${operation.content || ''}`;
-  if (module === 'journal') return operation.date || '';
+  if (module === 'journal') return `${operation.date || ''}|${operation.content || ''}`;
   if (module === 'investment') return `${normalizeAiTitle(operation.name || '')}|${operation.kind || ''}`;
   if (module === 'debt') return `${normalizeAiTitle(operation.person || '')}|${operation.kind}|${operation.amount}|${operation.dueDate || ''}|${operation.description || ''}`;
   if (module === 'transaction') return `${operation.kind}|${operation.amount}|${normalizeAiTitle(operation.category || '')}|${operation.date}|${operation.description || ''}`;
@@ -208,7 +208,7 @@ async function run(operations: AiOperation[], deps: AiOperationDependencies, sav
           data = { ...data, title: operation.title, description: operation.description || 'Sự kiện được xác nhận từ trợ lý AI.', color: '#6366f1', recurring: null, ...fields, ...(taskId ? { taskId } : {}) };
         }
         if (module === 'note') data = { ...data, title: operation.title, content: operation.content || '', pinned: operation.pinned ?? false, color: '#fef3c7', createdAt: nowString(deps), updatedAt: nowString(deps) };
-        if (module === 'journal') data = { ...data, date: operation.date, content: operation.content || '', ...(operation.mood !== undefined ? { mood: operation.mood } : {}), ...(operation.weight !== undefined ? { weight: operation.weight } : {}), ...(operation.sleepHours !== undefined ? { sleepHours: operation.sleepHours } : {}), locked: operation.locked ?? true, attachments: [], completedHabits: [] };
+        if (module === 'journal') data = { ...data, date: operation.date, content: operation.content || '', mood: operation.mood ?? null, ...(operation.weight !== undefined ? { weight: operation.weight } : {}), ...(operation.sleepHours !== undefined ? { sleepHours: operation.sleepHours } : {}), locked: operation.locked ?? true, attachments: [], completedHabits: [] };
         if (module === 'transaction') data = { ...data, type: operation.kind, amount: money(operation.amount), category: operation.category, description: operation.description || '', date: operation.date, tags: operation.tags || [] };
         if (module === 'budget') data = { ...data, name: operation.name, category: operation.category || operation.name, limit: money(operation.limit), spent: 0, period: operation.period, startDate: operation.startDate };
         if (module === 'debt') data = { ...data, type: operation.kind, person: operation.person, amount: money(operation.amount), description: operation.description || '', dueDate: operation.dueDate || null, completed: false, paidAmount: 0 };
