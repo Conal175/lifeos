@@ -4,7 +4,8 @@ export function getErrorMessage(error: unknown): string {
   if (typeof error === 'object') {
     const details = error as { code?: string; message?: string; details?: string };
     if (details.code === 'PGRST202' || details.code === 'PGRST204' || details.code === 'PGRST205' || details.code === '42703' || details.code === '42P01') {
-      return 'Cơ sở dữ liệu chưa được cập nhật. Vui lòng áp dụng migration đợt 1 cho Supabase rồi thử lại.';
+      const detail = details.message ? ` (${details.code}: ${details.message})` : ` (${details.code})`;
+      return `Cơ sở dữ liệu chưa được cập nhật. Vui lòng áp dụng migration đợt 1 cho Supabase rồi thử lại.${detail}`;
     }
     if (details.code === '42501') return 'Bạn không có quyền thực hiện thao tác này.';
     if (details.code === '23505') return 'Dữ liệu này đã tồn tại hoặc đã được lưu trước đó.';
