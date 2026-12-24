@@ -11,6 +11,7 @@ import {
   ChevronDown, ChevronRight, Sparkles, Bot, Settings2, Plus, CalendarDays, MoreHorizontal
 } from 'lucide-react';
 import { QuickAdd } from './QuickAdd';
+import { SAVINGS_ROUTE } from '../utils/savings-navigation';
 
 interface NavGroup {
   label: string;
@@ -25,8 +26,7 @@ const navGroups: NavGroup[] = [
     children: [
       { label: 'Giao dịch', path: '/finance', emoji: '💰' },
       { label: 'Ngân sách & Nợ', path: '/budgets', emoji: '📊' },
-      { label: 'Quỹ tiết kiệm', path: '/goals', emoji: '🐷' },
-      { label: 'Đầu tư', path: '/investments', emoji: '💹' },
+      { label: 'Tiết kiệm & Đầu tư', path: SAVINGS_ROUTE, emoji: '💹' },
     ],
   },
   {

@@ -12,12 +12,20 @@ describe('responsive navigation', () => {
   it('exposes grouped links and mobile quick navigation', () => {
     render(<MemoryRouter initialEntries={['/dashboard']}><Layout><div>Nội dung</div></Layout></MemoryRouter>);
     expect(screen.getByRole('link', { name: 'Giao dịch' }).getAttribute('href')).toBe('/finance');
+    expect(screen.getByRole('link', { name: 'Tiết kiệm & Đầu tư' }).getAttribute('href')).toBe('/investments');
+    expect(screen.queryByRole('link', { name: 'Quỹ tiết kiệm' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Đầu tư' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Tổng quan' }).getAttribute('href')).toBe('/dashboard');
     expect(screen.getByRole('link', { name: 'Lịch' }).getAttribute('href')).toBe('/calendar');
     fireEvent.click(screen.getByRole('button', { name: 'Thêm nhanh' }));
     expect(screen.getByRole('dialog', { name: 'Thêm nhanh' })).toBeTruthy();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Thêm nhanh' })).toBeNull();
+  });
+
+  it('marks the combined finance item active on either tab', () => {
+    render(<MemoryRouter initialEntries={['/investments?tab=savings']}><Layout><div>Nội dung</div></Layout></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'Tiết kiệm & Đầu tư' }).getAttribute('aria-current')).toBe('page');
   });
 
   it('opens the mobile menu and closes it with Escape', () => {

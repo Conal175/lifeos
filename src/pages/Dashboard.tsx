@@ -10,6 +10,7 @@ import { vi } from 'date-fns/locale';
 import { getLocalDateString, getDaysAgo, getDaysFromNow, isDateOverdue, parseToLocalDateString, todayDate, calendarDate } from '../utils/date';
 import { getBudgetSpent, summarizeTransactions } from '../utils/finance';
 import { summarizeInvestments } from '../../shared/investments';
+import { INVESTMENTS_TAB_PATH } from '../utils/savings-navigation';
 import { DataFeedback } from '../components/DataFeedback';
 import { eventTime, getEventOccurrence } from '../utils/calendar';
 import { AiActionPanel } from '../components/AiActionPanel';
@@ -117,7 +118,7 @@ export function Dashboard() {
         </div>
       </div>
 
-      {investments.length > 0 && <section aria-label="Tóm tắt đầu tư" className="lifeos-panel flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5"><div><h2 className="font-semibold text-slate-900 dark:text-white">Đầu tư & lãi ngân hàng</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Giá trị {portfolio.value.toLocaleString('vi-VN')} ₫ · Lãi đã nhận {portfolio.received.toLocaleString('vi-VN')} ₫ · Lãi ước tính chưa nhận {portfolio.pendingAccrued.toLocaleString('vi-VN')} ₫</p></div><Link to="/investments" className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-600 hover:underline dark:text-indigo-400">Mở Đầu tư <ChevronRight className="h-4 w-4" /></Link></section>}
+      {investments.length > 0 && <section aria-label="Tóm tắt đầu tư" className="lifeos-panel flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5"><div><h2 className="font-semibold text-slate-900 dark:text-white">Đầu tư & lãi ngân hàng</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Giá trị {portfolio.value.toLocaleString('vi-VN')} ₫ · Lãi đã nhận {portfolio.received.toLocaleString('vi-VN')} ₫ · Lãi ước tính chưa nhận {portfolio.pendingAccrued.toLocaleString('vi-VN')} ₫</p></div><Link to={INVESTMENTS_TAB_PATH} className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-600 hover:underline dark:text-indigo-400">Mở Đầu tư <ChevronRight className="h-4 w-4" /></Link></section>}
 
       {/* ÁP DỤNG MẢNG CÓ TÍNH TOÁN ĐỂ HIỂN THỊ CẢNH BÁO */}
       {(overdueTasks.length > 0 || debts.some(d => !d.completed && isDateOverdue(d.dueDate)) || budgetsWithCalculatedSpent.some(b => b.limit > 0 && (b.spent / b.limit) >= 0.8)) && (

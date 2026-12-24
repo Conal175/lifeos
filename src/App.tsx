@@ -9,7 +9,7 @@ import { Assistant } from './pages/Assistant';
 import { AiSettings } from './pages/AiSettings';
 import { Finance } from './pages/Finance';
 import { Budgets } from './pages/Budgets';
-import { Goals } from './pages/Goals';
+import { LegacySavingsRedirect, SavingsInvestments } from './pages/SavingsInvestments';
 import { Tasks } from './pages/Tasks';
 import { CalendarPage } from './pages/Calendar';
 import { Notes } from './pages/Notes';
@@ -17,7 +17,6 @@ import { JournalPage } from './pages/Journal';
 import { Reports } from './pages/Reports';
 import { Settings } from './pages/Settings';
 import { SelfDevelopment } from './pages/SelfDevelopment';
-import { Investments } from './pages/Investments';
 
 // Khởi tạo bộ nhớ đệm của React Query
 const queryClient = new QueryClient({
@@ -85,8 +84,8 @@ function AppRoutes() {
       <Route path="/ai-settings" element={<Navigate to="/assistant/settings" replace />} />
       <Route path="/finance" element={<ProtectedRoute><Finance /></ProtectedRoute>} />
       <Route path="/budgets" element={<ProtectedRoute><Budgets /></ProtectedRoute>} />
-      <Route path="/goals" element={<ProtectedRoute><Goals /></ProtectedRoute>} />
-      <Route path="/investments" element={<ProtectedRoute><Investments /></ProtectedRoute>} />
+      <Route path="/goals" element={<ProtectedRoute><LegacySavingsRedirect /></ProtectedRoute>} />
+      <Route path="/investments" element={<ProtectedRoute><SavingsInvestments /></ProtectedRoute>} />
       <Route path="/tasks" element={<ProtectedRoute><Tasks /></ProtectedRoute>} />
       <Route path="/calendar" element={<ProtectedRoute><CalendarPage /></ProtectedRoute>} />
       <Route path="/notes" element={<ProtectedRoute><Notes /></ProtectedRoute>} />

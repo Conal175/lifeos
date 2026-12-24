@@ -14,7 +14,8 @@ describe('report date range', () => {
     render(<MemoryRouter><Reports /></MemoryRouter>);
     const section = screen.getByRole('region', { name: 'Đầu tư và lãi ngân hàng' });
     expect(section.textContent).toContain('100 ₫'); expect(section.textContent).toContain('102 ₫'); expect(section.textContent).toContain('2 ₫');
-    expect(screen.getByRole('link', { name: 'Mở Đầu tư' }).getAttribute('href')).toBe('/investments');
+    expect(screen.getByRole('link', { name: 'Mở Đầu tư' }).getAttribute('href')).toBe('/investments?tab=investments');
+    expect(screen.getByRole('link', { name: 'Mở Quỹ tiết kiệm' }).getAttribute('href')).toBe('/investments?tab=savings');
   });
 
   it('shows the exact range and updates it when the period changes', () => {

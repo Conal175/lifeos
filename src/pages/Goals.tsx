@@ -42,7 +42,9 @@ function SavingsHistory({ goal, onClose }: { goal: SavingsGoal; onClose: () => v
   );
 }
 
-export function Goals() {
+interface GoalsProps { embedded?: boolean; openCreateOnMount?: boolean; onCreateClose?: () => void }
+
+export function Goals({ embedded = false, openCreateOnMount = false, onCreateClose }: GoalsProps = {}) {
   const { user } = useApp();
   const queryClient = useQueryClient();
   const { data: savingsGoals = [], isLoading, addRecord: addG, updateRecord: updateG, error, refetch, mutationError, isSaving } = useTableData<SavingsGoal>('savings_goals');
@@ -50,7 +52,9 @@ export function Goals() {
   const [actionPending, setActionPending] = useState(false);
   const movementRequest = useRef<string | null>(null);
 
-  const [showSavingsModal, setShowSavingsModal] = useState(false);
+  const [showSavingsModal, setShowSavingsModal] = useState(openCreateOnMount);
+  const closeSavingsModal = () => { setShowSavingsModal(false); onCreateClose?.(); };
+  const Heading = embedded ? 'h2' : 'h1';
   const [historyGoal, setHistoryGoal] = useState<SavingsGoal | null>(null);
   const [editingGoal, setEditingGoal] = useState<string | null>(null);
   const [showAmountModal, setShowAmountModal] = useState<{show: boolean, goalId: string, type: 'deposit' | 'withdraw'} | null>(null);
@@ -70,7 +74,7 @@ export function Goals() {
     if (target === null) { setActionError('Mục tiêu phải lớn hơn 0.'); return; }
     const fields = { name: savingsForm.name, icon: savingsForm.icon, target, deadline: savingsForm.deadline, color: savingsForm.color };
     const saved = editingGoal ? await updateG({ id: editingGoal, data: fields }) : await addG({ ...fields, current: 0, userId: user?.id });
-    if (saved) { resetForm(); setShowSavingsModal(false); }
+    if (saved) { resetForm(); closeSavingsModal(); }
   };
 
   const handleAmountSubmit = async () => {
@@ -96,10 +100,10 @@ export function Goals() {
   if (isLoading) return <div className="p-6 flex justify-center"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div>;
 
   return (
-    <div className="p-4 md:p-6 space-y-6">
+    <div className={embedded ? 'space-y-6' : 'p-4 md:p-6 space-y-6'}>
       <DataFeedback error={error} mutationError={mutationError || actionError} onRetry={refetch} />
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div><h1 className="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2"><PiggyBank className="w-7 h-7 text-indigo-600" /> Quỹ tiết kiệm</h1></div>
+        <div><Heading className={`${embedded ? 'text-xl' : 'text-2xl'} font-bold text-gray-900 dark:text-white flex items-center gap-2`}><PiggyBank className="w-7 h-7 text-indigo-600" /> Quỹ tiết kiệm</Heading></div>
         <button onClick={() => { resetForm(); setShowSavingsModal(true); }} className="flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white px-5 py-2.5 rounded-xl font-medium"><Plus className="w-5 h-5" /> Tạo quỹ mới</button>
       </div>
 
@@ -113,7 +117,7 @@ export function Goals() {
               <div className="p-4 border-b dark:border-gray-700" style={{ backgroundColor: `${goal.color}10` }}>
                 <div className="flex justify-between">
                   <div className="flex items-center gap-3"><div className="text-2xl">{goal.icon}</div><h3 className="font-bold dark:text-white">{goal.name}</h3></div>
-                  <div className="flex gap-1"><button onClick={() => handleEditGoal(goal)} className="p-1"><Edit2 className="w-4 h-4 text-gray-500" /></button><button onClick={() => deleteGoal(goal.id)} disabled={actionPending} className="p-1"><Trash2 className="w-4 h-4 text-red-500" /></button></div>
+                  <div className="flex gap-1"><button type="button" aria-label={`Sửa quỹ: ${goal.name}`} onClick={() => handleEditGoal(goal)} className="p-1"><Edit2 className="w-4 h-4 text-gray-500" /></button><button type="button" aria-label={`Xóa quỹ: ${goal.name}`} onClick={() => deleteGoal(goal.id)} disabled={actionPending} className="p-1"><Trash2 className="w-4 h-4 text-red-500" /></button></div>
                 </div>
               </div>
               <div className="p-4">
@@ -138,15 +142,15 @@ export function Goals() {
 
       {showSavingsModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white dark:bg-gray-800 rounded-2xl w-full max-w-md p-4">
-            <h2 className="text-lg font-bold mb-4 dark:text-white">{editingGoal ? 'Sửa quỹ' : 'Tạo quỹ'}</h2>
+          <div role="dialog" aria-modal="true" aria-labelledby="savings-goal-title" className="bg-white dark:bg-gray-800 rounded-2xl w-full max-w-md p-4">
+            <h2 id="savings-goal-title" className="text-lg font-bold mb-4 dark:text-white">{editingGoal ? 'Sửa quỹ' : 'Tạo quỹ'}</h2>
             <form onSubmit={handleAddSavingsGoal} className="space-y-4">
               <DataFeedback mutationError={mutationError || actionError} />
               <input type="text" value={savingsForm.name} onChange={e => setSavingsForm({ ...savingsForm, name: e.target.value })} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" required placeholder="Tên quỹ *" />
               <input type="number" value={savingsForm.target} onChange={e => setSavingsForm({ ...savingsForm, target: e.target.value })} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" required placeholder="Mục tiêu (₫) *" />
               <input type="date" value={savingsForm.deadline} onChange={e => setSavingsForm({ ...savingsForm, deadline: e.target.value })} className="w-full p-2 border rounded dark:bg-gray-700 dark:text-white" required />
               <div className="flex gap-2">
-                <button type="button" onClick={() => setShowSavingsModal(false)} className="flex-1 p-2 border rounded">Hủy</button>
+                <button type="button" onClick={closeSavingsModal} className="flex-1 p-2 border rounded">Hủy</button>
                 <button type="submit" disabled={isSaving} className="flex-1 p-2 bg-indigo-600 text-white rounded disabled:opacity-50">Lưu</button>
               </div>
             </form>

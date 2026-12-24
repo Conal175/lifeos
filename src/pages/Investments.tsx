@@ -10,11 +10,15 @@ import { getInvestmentTypeInfo, InterestReceivedForm, InvestmentForm, investment
 import { investmentMetrics, investmentTypeLabel, isInterestInvestment, summarizeInvestments } from '../../shared/investments';
 import { getLocalDateString } from '../utils/date';
 
-export function Investments() {
+interface InvestmentsProps { embedded?: boolean; openCreateOnMount?: boolean; onCreateClose?: () => void }
+
+export function Investments({ embedded = false, openCreateOnMount = false, onCreateClose }: InvestmentsProps = {}) {
   const { user } = useApp();
   const { data: investments = [], isLoading, addRecord, updateRecord, deleteRecord, error, refetch, mutationError, isSaving } = useTableData<Investment>('investments');
   
-  const [showModal, setShowModal] = useState(false);
+  const [showModal, setShowModal] = useState(openCreateOnMount);
+  const closeModal = () => { setShowModal(false); onCreateClose?.(); };
+  const Heading = embedded ? 'h2' : 'h1';
   const [editing, setEditing] = useState<Investment | null>(null);
   const [interestAsset, setInterestAsset] = useState<Investment | null>(null);
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
@@ -58,11 +62,11 @@ export function Investments() {
   if (isLoading) return <div className="p-6 flex justify-center"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div>;
 
   return (
-    <div className="p-6 space-y-6">
+    <div className={embedded ? 'space-y-6' : 'p-6 space-y-6'}>
       <DataFeedback error={error} mutationError={showModal || interestAsset ? priceError : mutationError || priceError} onRetry={refetch} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">💹 Quản lý Đầu tư</h1>
+          <Heading className={`${embedded ? 'text-xl' : 'text-2xl'} font-bold text-gray-900 dark:text-white`}>💹 Quản lý Đầu tư</Heading>
           <p className="text-gray-500 dark:text-gray-400 mt-1">Theo dõi chứng khoán, quỹ, tiền gửi, sổ tiết kiệm và lãi ngân hàng.</p>
         </div>
         <button onClick={openCreate} className="flex items-center gap-2 bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 text-white px-4 py-2 rounded-xl font-medium transition-all shadow-lg shadow-indigo-500/25">
@@ -198,7 +202,7 @@ export function Investments() {
           )}
       </div>
 
-      {showModal && <InvestmentForm key={editing?.id || 'new'} investment={editing} isSaving={isSaving} mutationError={mutationError} onClose={() => setShowModal(false)} onSave={saveAsset} />}
+      {showModal && <InvestmentForm key={editing?.id || 'new'} investment={editing} isSaving={isSaving} mutationError={mutationError} onClose={closeModal} onSave={saveAsset} />}
       {interestAsset && <InterestReceivedForm key={interestAsset.id} investment={interestAsset} isSaving={isSaving} mutationError={mutationError} onClose={() => setInterestAsset(null)} onSave={saveInterest} />}
     </div>
   );
