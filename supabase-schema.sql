@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   category TEXT NOT NULL,
   description TEXT,
   date DATE NOT NULL,
+  transaction_time TIME(0) WITHOUT TIME ZONE CONSTRAINT transactions_time_check CHECK (transaction_time IS NULL OR transaction_time <= TIME '23:59:59'),
   tags TEXT[] DEFAULT '{}',
   created_at TIMESTAMPTZ DEFAULT NOW()
 );

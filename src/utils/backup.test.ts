@@ -39,6 +39,14 @@ describe('Life OS backup parsing', () => {
     expect(result.backup.data.debts?.[0].paid_amount).toBe(100);
   });
 
+  it('preserves transaction wall-clock time and normalizes legacy aliases', () => {
+    const base = { id: 't', type: 'expense', amount: 50000, category: 'Ăn uống', date: '2026-12-21' };
+    expect(parseBackup(backup({ transactions: [{ ...base, transaction_time: '18:42:17' }] })).backup.data.transactions?.[0].transaction_time).toBe('18:42:17');
+    expect(parseBackup(backup({ transactions: [{ ...base, time: '09:30' }] })).backup.data.transactions?.[0].transaction_time).toBe('09:30:00');
+    expect(parseBackup(backup({ transactions: [{ ...base, transactionTime: '' }] })).backup.data.transactions?.[0]).not.toHaveProperty('transaction_time');
+    expect(() => parseBackup(backup({ transactions: [{ ...base, transaction_time: '24:00' }] }))).toThrow('Giờ giao dịch');
+  });
+
   it('preserves and validates AI preferences in profile backups without unknown fields', () => {
     const ai = { ...DEFAULT_AI_PREFERENCES, model: 'gemini-helium', customInstructions: 'Ưu tiên VND.' };
     const result = parseBackup(backup({}, { settings: { theme: 'dark', ai: { ...ai, apiKey: 'do-not-restore' } } }));

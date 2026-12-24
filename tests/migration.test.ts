@@ -15,6 +15,7 @@ const googleCalendarEditMigration = readFileSync(resolve('supabase/migrations/20
 const googleCalendarFullMigration = readFileSync(resolve('supabase/migrations/20261221050000_phase6_google_calendar_full_sync.sql'), 'utf8');
 const googleCalendarDatesMigration = readFileSync(resolve('supabase/migrations/20261221060000_phase7_google_calendar_event_dates.sql'), 'utf8');
 const financeMigration = readFileSync(resolve('supabase/migrations/20261221070000_phase8_finance_investments.sql'), 'utf8');
+const transactionTimeMigration = readFileSync(resolve('supabase/migrations/20261221080000_phase9_transaction_time.sql'), 'utf8');
 let db: PGlite;
 
 async function scalar(sql: string, params: unknown[] = []) {
@@ -39,7 +40,7 @@ beforeAll(async () => {
   await db.exec(`CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY, raw_user_meta_data jsonb DEFAULT '{}'); CREATE ROLE anon; CREATE ROLE authenticated; CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$; GRANT USAGE ON SCHEMA auth TO authenticated; GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated;`);
   await db.query('INSERT INTO auth.users(id) VALUES ($1),($2)', [user, other]);
   await db.exec(base);
-  await db.exec('ALTER TABLE public.investments DROP COLUMN IF EXISTS principal, DROP COLUMN IF EXISTS annual_rate, DROP COLUMN IF EXISTS start_date, DROP COLUMN IF EXISTS maturity_date, DROP COLUMN IF EXISTS term_months, DROP COLUMN IF EXISTS interest_received, DROP COLUMN IF EXISTS institution; ALTER TABLE public.investments ALTER COLUMN quantity TYPE DECIMAL(15,6), ALTER COLUMN buy_price TYPE DECIMAL(15,2), ALTER COLUMN current_price TYPE DECIMAL(15,2);');
+  await db.exec('ALTER TABLE public.investments DROP COLUMN IF EXISTS principal, DROP COLUMN IF EXISTS annual_rate, DROP COLUMN IF EXISTS start_date, DROP COLUMN IF EXISTS maturity_date, DROP COLUMN IF EXISTS term_months, DROP COLUMN IF EXISTS interest_received, DROP COLUMN IF EXISTS institution; ALTER TABLE public.investments ALTER COLUMN quantity TYPE DECIMAL(15,6), ALTER COLUMN buy_price TYPE DECIMAL(15,2), ALTER COLUMN current_price TYPE DECIMAL(15,2); ALTER TABLE public.transactions DROP COLUMN IF EXISTS transaction_time;');
   await db.query(`INSERT INTO public.investments(id,user_id,name,type,quantity,buy_price,current_price) VALUES ('legacy-investment',$1,'VNM','stock',2,10,12)`, [user]);
   // Simulate an existing installation that still stores task completion as a date.
   await db.exec('ALTER TABLE public.tasks ALTER COLUMN completed_at TYPE DATE USING completed_at::date; ALTER TABLE public.events DROP COLUMN task_id;');
@@ -63,6 +64,8 @@ beforeAll(async () => {
   await db.exec(googleCalendarFullMigration);
   await db.exec(financeMigration);
   await db.exec(financeMigration);
+  await db.exec(transactionTimeMigration);
+  await db.exec(transactionTimeMigration);
   await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
 });
 
@@ -135,6 +138,27 @@ describe('phase 6 full Google Calendar sync migration', () => {
     await db.query("UPDATE public.events SET google_calendar_id='secondary',google_event_id='event-2',google_read_only=true,google_origin='lifeos',location='Hà Nội',attendees='[{\"email\":\"guest@example.test\"}]'::jsonb WHERE id='lifeos-google'");
     const backup = await scalar('SELECT public.lifeos_export_backup()'); const data = typeof backup === 'string' ? JSON.parse(backup) : backup; const row = data.data.events.find((item: any) => item.id === 'lifeos-google'); expect(row).toMatchObject({ title: 'Tự tạo', location: 'Hà Nội' }); expect(row).not.toHaveProperty('google_event_id'); expect(row).not.toHaveProperty('google_origin');
     await db.query("UPDATE public.events SET google_event_id=NULL,google_calendar_id=NULL,google_origin=NULL,google_read_only=false WHERE id='lifeos-google'"); expect(await scalar("SELECT title FROM public.events WHERE id='lifeos-google'")).toBe('Tự tạo'); await db.query("DELETE FROM public.events WHERE id='lifeos-google'");
+  });
+});
+
+describe('phase 9 optional transaction time', () => {
+  it('adds a repeatable nullable wall-clock field without backfilling legacy dates', async () => {
+    expect(await scalar("SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='transactions' AND column_name='transaction_time'")).toBe(1);
+    expect(await scalar("SELECT transaction_time FROM public.transactions WHERE id='legacy-fund'")).toBeNull();
+    expect(await scalar("SELECT date::text FROM public.transactions WHERE id='legacy-fund'")).toBe('2026-12-20');
+  });
+
+  it('stores editable Vietnam time and preserves it in export/import', async () => {
+    await db.query(`INSERT INTO public.transactions(id,user_id,type,amount,category,date,transaction_time) VALUES ('timed',$1,'expense',50000,'Ăn uống','2026-12-21','18:42:17')`, [user]);
+    expect(await scalar("SELECT transaction_time::text FROM public.transactions WHERE id='timed'")).toBe('18:42:17');
+    await db.query("UPDATE public.transactions SET transaction_time='19:15:09' WHERE id='timed'");
+    expect(await scalar("SELECT transaction_time::text FROM public.transactions WHERE id='timed'")).toBe('19:15:09');
+    await expect(db.query("UPDATE public.transactions SET transaction_time='24:00:00' WHERE id='timed'")).rejects.toThrow('transactions_time_check');
+    const backup = await scalar('SELECT public.lifeos_export_backup()'); const data = typeof backup === 'string' ? JSON.parse(backup) : backup; const row = data.data.transactions.find((item: any) => item.id === 'timed'); expect(row.transaction_time).toBe('19:15:09');
+    await db.query("DELETE FROM public.transactions WHERE id='timed'");
+    await db.query('SELECT public.lifeos_import_backup($1)', [JSON.stringify({ app: 'lifeos', version: 1, data: { transactions: [row] } })]);
+    expect(await scalar("SELECT transaction_time::text FROM public.transactions WHERE id='timed'")).toBe('19:15:09');
+    await db.query("DELETE FROM public.transactions WHERE id='timed'");
   });
 });
 

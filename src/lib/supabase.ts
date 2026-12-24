@@ -90,6 +90,9 @@ function toDbFormat(tableName: string, data: any) {
     }
   }
 
+  if (tableName === 'transactions' && dbData.time !== undefined) {
+    dbData.transaction_time = dbData.time; delete dbData.time;
+  }
   if (tableName === 'investments' && dbData.avgPrice !== undefined) {
     dbData.buy_price = dbData.avgPrice; delete dbData.avgPrice;
   }
@@ -172,7 +175,10 @@ export function fromDbFormat(tableName: string, dbData: any) {
     obj.dueDate = obj.dueDate || '';
     obj.description = obj.description || '';
   }
-  if (tableName === 'transactions') obj.tags = obj.tags || [];
+  if (tableName === 'transactions') {
+    obj.tags = obj.tags || [];
+    if (obj.transaction_time !== undefined) { obj.time = obj.transaction_time; delete obj.transaction_time; }
+  }
   if (tableName === 'habits') obj.completedDates = obj.completedDates || [];
   if (tableName === 'activities') obj.logs = obj.logs || [];
   if (tableName === 'goals') obj.milestones = obj.milestones || [];
@@ -183,7 +189,10 @@ export function fromDbFormat(tableName: string, dbData: any) {
     obj.content = obj.content || '';
   }
   if (tableName === 'savings_goals') obj.current = obj.current || 0;
-  if (tableName === 'debts' && obj.paidAmount === undefined) obj.paidAmount = obj.completed ? obj.amount : 0;
+  if (tableName === 'debts') {
+    if (obj.completed === undefined || obj.completed === null) obj.completed = false;
+    if (obj.paidAmount === undefined || obj.paidAmount === null) obj.paidAmount = obj.completed ? obj.amount : 0;
+  }
 
   return obj;
 }

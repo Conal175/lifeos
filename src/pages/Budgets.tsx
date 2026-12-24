@@ -6,7 +6,7 @@ import { Plus, Trash2, X, DollarSign, AlertCircle, Edit2, Wallet, RefreshCw, Che
 import { format, subDays } from 'date-fns';
 import { Budget, Debt, Transaction } from '../types';
 import { getLocalDateString, parseLocalDate } from '../utils/date';
-import { getBudgetSpent, getDebtPaid, getDebtRemaining, parsePositiveAmount } from '../utils/finance';
+import { getBudgetSpent, getDebtPaid, getDebtRemaining, debtPaymentBalance, parsePositiveAmount, roundMoney } from '../utils/finance';
 import { deleteDebtRecord, recordDebtPayment, undoDebtPayment } from '../lib/supabase';
 import { generateId } from '../utils/storage';
 import { DataFeedback } from '../components/DataFeedback';
@@ -43,18 +43,44 @@ export function Budgets() {
     return { ...budget, spent, currentCycleStart: start, currentCycleEnd: end };
   }), [budgets, transactions]);
 
+  // Tổng tiền còn lại của tất cả khoản nợ, tách theo hướng để không gộp lẫn hai chiều.
+  const debtSummary = useMemo(() => debts.reduce((summary, debt) => {
+    const remaining = getDebtRemaining(debt);
+    return {
+      remaining: roundMoney(summary.remaining + remaining),
+      owe: roundMoney(summary.owe + (debt.type === 'owe' ? remaining : 0)),
+      owed: roundMoney(summary.owed + (debt.type === 'owed' ? remaining : 0)),
+    };
+  }, { remaining: 0, owe: 0, owed: 0 }), [debts]);
+
   const resetBudgetForm = () => { setBudgetForm({ name: '', category: '', limit: '', period: 'month', startDate: getLocalDateString() }); setEditingBudget(null); };
   const resetDebtForm = () => { setDebtForm({ type: 'owe', amount: '', person: '', description: '', dueDate: getLocalDateString() }); setEditingDebt(null); };
 
-  const refreshDebt = () => { refetchDebts(); queryClient.invalidateQueries({ queryKey: ['transactions', user?.id] }); queryClient.invalidateQueries({ queryKey: ['debt_payments', user?.id] }); };
+  // Sau khi RPC ghi xong trên máy chủ: cập nhật số dư nợ ngay trên bộ nhớ đệm (không chờ tải lại),
+  // rồi đồng bộ các truy vấn liên quan ở chế độ nền để lỗi mạng không làm thất bại thao tác đã ghi.
+  const syncLinkedFinance = () => {
+    void queryClient.invalidateQueries({ queryKey: ['transactions', user?.id] });
+    void queryClient.invalidateQueries({ queryKey: ['debt_payments', user?.id] });
+  };
+  const applyDebtPatch = (id: string, values: Partial<Debt>) => {
+    queryClient.setQueriesData<Debt[]>({ queryKey: ['debts', user?.id] }, current => Array.isArray(current) ? current.map(item => item.id === id ? { ...item, ...values } : item) : current);
+  };
+  const removeDebtFromCache = (id: string) => {
+    queryClient.setQueriesData<Debt[]>({ queryKey: ['debts', user?.id] }, current => Array.isArray(current) ? current.filter(item => item.id !== id) : current);
+  };
   const openPayment = (debt: Debt) => { setSelectedDebtForComplete(debt); setPaymentAmount(String(getDebtRemaining(debt))); paymentRequest.current = null; setActionError(null); setShowCompleteDebtModal(true); };
   const undoDebt = async (id: string) => {
     setActionPending(true); setActionError(null);
-    try { await undoDebtPayment(id); refreshDebt(); } catch (error) { setActionError(error); } finally { setActionPending(false); }
+    try {
+      await undoDebtPayment(id);
+      // RPC hoàn tác không trả số liệu nên phải tải lại danh sách; lỗi đồng bộ chỉ làm mới dữ liệu, không báo thất bại thao tác.
+      await refetchDebts().catch(() => {});
+      syncLinkedFinance();
+    } catch (error) { setActionError(error); } finally { setActionPending(false); }
   };
   const deleteDebt = async (id: string) => {
     setActionPending(true); setActionError(null);
-    try { await deleteDebtRecord(id); refreshDebt(); } catch (error) { setActionError(error); } finally { setActionPending(false); }
+    try { await deleteDebtRecord(id); removeDebtFromCache(id); syncLinkedFinance(); } catch (error) { setActionError(error); } finally { setActionPending(false); }
   };
 
   const handleEditBudget = (budget: typeof budgets[0]) => { 
@@ -97,10 +123,18 @@ export function Budgets() {
     if (amount === null || amount > getDebtRemaining(selectedDebtForComplete)) { setActionError('Số tiền phải lớn hơn 0 và không vượt quá phần nợ còn lại.'); return; }
     setActionPending(true); setActionError(null);
     const request = paymentRequest.current || (paymentRequest.current = generateId());
+    let recorded = false;
     try {
       await recordDebtPayment(selectedDebtForComplete.id, amount, createDebtTransaction, getLocalDateString(), request);
-      refreshDebt(); setShowCompleteDebtModal(false); setSelectedDebtForComplete(null); paymentRequest.current = null;
-    } catch (error) { setActionError(error); } finally { setActionPending(false); }
+      recorded = true;
+    } catch (error) { setActionError(error); }
+    if (recorded) {
+      // Thanh toán đã ghi thành công: số dư nợ đổi ngay trên thẻ, không chờ tải lại từ máy chủ.
+      applyDebtPatch(selectedDebtForComplete.id, debtPaymentBalance(selectedDebtForComplete, amount));
+      syncLinkedFinance();
+      setShowCompleteDebtModal(false); setSelectedDebtForComplete(null); paymentRequest.current = null;
+    }
+    setActionPending(false);
   };
 
   if (isLoading) return <div className="p-6 flex justify-center"><div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div></div>;
@@ -164,6 +198,15 @@ export function Budgets() {
       {/* CÁC PHẦN NỢ VÀ MODAL DƯỚI ĐÂY GIỮ NGUYÊN (LƯỢC BỚT ĐỂ BẠN DỄ COPY) */}
       {activeTab === 'debts' && (
         <div className="space-y-3">
+          {debts.length > 0 && (
+            <div className="bg-white dark:bg-gray-800 rounded-2xl p-4 border dark:border-gray-700 shadow-sm flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-gray-500 dark:text-gray-400">Tổng tiền còn lại</p>
+                <p className="text-2xl font-bold text-indigo-600 dark:text-indigo-400">{debtSummary.remaining.toLocaleString('vi-VN')} ₫</p>
+              </div>
+              <p className="text-sm font-semibold text-gray-600 dark:text-gray-300">Tôi đang nợ: {debtSummary.owe.toLocaleString('vi-VN')} ₫ • Người khác nợ tôi: {debtSummary.owed.toLocaleString('vi-VN')} ₫</p>
+            </div>
+          )}
           {debts.map(debt => (
             <div key={debt.id} className={`bg-white dark:bg-gray-800 rounded-2xl p-4 border dark:border-gray-700 shadow-sm transition-all ${debt.completed ? 'opacity-60 bg-gray-50 dark:bg-gray-800/50' : ''}`}>
               <div className="flex flex-col md:flex-row justify-between gap-4">
@@ -173,8 +216,8 @@ export function Budgets() {
                   </div>
                   <div className="min-w-0">
                     <h3 className="font-bold text-gray-900 dark:text-white text-lg truncate">{debt.person} <span className="text-sm font-normal text-gray-500 dark:text-gray-400">({debt.type === 'owe' ? 'Tôi đang nợ' : 'Người khác nợ tôi'})</span></h3>
-                    <p className={`font-bold text-lg mt-0.5 ${debt.type === 'owe' ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>{debt.amount.toLocaleString('vi-VN')} ₫</p>
-                    <p className="mt-1 text-xs font-semibold text-gray-600 dark:text-gray-300">Còn: {getDebtRemaining(debt).toLocaleString('vi-VN')} ₫{getDebtPaid(debt) > 0 ? ` • Đã thanh toán: ${getDebtPaid(debt).toLocaleString('vi-VN')} ₫` : ''}</p>
+                    <p className={`font-bold text-lg mt-0.5 ${debt.type === 'owe' ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>{debt.completed ? 'Đã tất toán' : 'Còn lại'} {getDebtRemaining(debt).toLocaleString('vi-VN')} ₫</p>
+                    <p className="mt-1 text-xs font-semibold text-gray-600 dark:text-gray-300">Tổng: {debt.amount.toLocaleString('vi-VN')} ₫ • Đã thanh toán: {getDebtPaid(debt).toLocaleString('vi-VN')} ₫</p>
                     {debt.dueDate && <p className="mt-1 text-xs text-gray-500">Hạn: {format(parseLocalDate(debt.dueDate), 'dd/MM/yyyy')}</p>}
                     {debt.description && <p className="text-sm text-gray-500 dark:text-gray-400 mt-1 truncate">{debt.description}</p>}
                   </div>
@@ -262,7 +305,7 @@ export function Budgets() {
             <DataFeedback mutationError={actionError} />
             <label className="block text-sm dark:text-white mb-2">Số tiền thanh toán (còn {selectedDebtForComplete ? getDebtRemaining(selectedDebtForComplete).toLocaleString('vi-VN') : 0} ₫)</label>
             <input type="number" min="0.01" step="0.01" value={paymentAmount} onChange={e => { paymentRequest.current = null; setPaymentAmount(e.target.value); }} className="w-full mb-4 p-2 border rounded dark:bg-gray-700 dark:text-white" />
-            <label className="flex items-start gap-3 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-xl cursor-pointer"><input type="checkbox" checked={createDebtTransaction} onChange={e => { paymentRequest.current = null; setCreateDebtTransaction(e.target.checked); }} className="w-5 h-5 rounded text-indigo-600 mt-0.5" /><div><span className="block font-medium dark:text-white">Tự động tạo giao dịch chuyển tiền</span><span className="block text-sm text-gray-500">Không tính vào thu/chi thực; hoàn tác sẽ xóa giao dịch liên kết.</span></div></label>
+            <label className="flex items-start gap-3 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-xl cursor-pointer"><input type="checkbox" checked={createDebtTransaction} onChange={e => { paymentRequest.current = null; setCreateDebtTransaction(e.target.checked); }} className="w-5 h-5 rounded text-indigo-600 mt-0.5" /><div><span className="block font-medium dark:text-white">Tự động tạo giao dịch liên kết</span><span className="block text-sm text-gray-500">Thu nợ được cộng vào Tổng thu, trả nợ được trừ vào Tổng chi; hoàn tác sẽ xóa giao dịch.</span></div></label>
             <div className="flex gap-3"><button onClick={() => setShowCompleteDebtModal(false)} className="flex-1 py-2.5 border dark:border-gray-600 rounded-xl font-medium dark:text-gray-300">Hủy</button><button onClick={handleConfirmCompleteDebt} disabled={actionPending} className="flex-1 py-2.5 bg-green-600 text-white rounded-xl font-medium disabled:opacity-50">Xác nhận</button></div>
           </div>
         </div>

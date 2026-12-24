@@ -27,6 +27,12 @@ describe('responsive navigation', () => {
     expect(screen.queryByRole('dialog', { name: 'Thêm nhanh' })).toBeNull();
   });
 
+  it('opens global quick add directly to transactions on the finance page', () => {
+    render(<MemoryRouter initialEntries={['/finance']}><Layout><div>Nội dung</div></Layout></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm nhanh' }));
+    expect(screen.getByRole('dialog', { name: 'Thêm nhanh' })).toBeTruthy(); expect(screen.getByRole('button', { name: 'Giao dịch' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('marks the combined finance item active on either tab', () => {
     render(<MemoryRouter initialEntries={['/investments?tab=savings']}><Layout><div>Nội dung</div></Layout></MemoryRouter>);
     expect(screen.getByRole('link', { name: 'Tiết kiệm & Đầu tư' }).getAttribute('aria-current')).toBe('page');

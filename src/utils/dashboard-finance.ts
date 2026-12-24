@@ -1,7 +1,7 @@
 import { eachDayOfInterval, format, startOfMonth, startOfWeek, subMonths, subWeeks } from 'date-fns';
 import type { Transaction } from '../types';
 import { calendarDate, parseLocalDate, todayDate } from './date';
-import { roundMoney } from './finance';
+import { roundMoney, transactionFlowType } from './finance';
 
 export const DASHBOARD_PERIODS = ['week', 'month', 'year'] as const;
 export type DashboardPeriod = typeof DASHBOARD_PERIODS[number];
@@ -28,7 +28,7 @@ export function dashboardTransactions<T extends Pick<Transaction, 'date'>>(trans
   });
 }
 
-export function dashboardCashFlow(transactions: Pick<Transaction, 'date' | 'type' | 'amount'>[], period: DashboardPeriod, range: { start: Date; end: Date }) {
+export function dashboardCashFlow(transactions: Pick<Transaction, 'date' | 'type' | 'amount' | 'transferDirection'>[], period: DashboardPeriod, range: { start: Date; end: Date }) {
   const groups = new Map<string, { date: string; income: number; expense: number }>();
   const groupKey = (day: Date) => calendarDate(period === 'week' ? day : period === 'month' ? startOfWeek(day, { weekStartsOn: 1 }) : startOfMonth(day));
   for (const day of eachDayOfInterval(range)) {
@@ -36,16 +36,17 @@ export function dashboardCashFlow(transactions: Pick<Transaction, 'date' | 'type
     if (!groups.has(key)) groups.set(key, { date: format(day, period === 'year' ? 'MM/yy' : 'dd/MM'), income: 0, expense: 0 });
   }
   for (const transaction of dashboardTransactions(transactions, range)) {
-    if (transaction.type !== 'income' && transaction.type !== 'expense') continue;
+    const flow = transactionFlowType(transaction);
+    if (flow !== 'income' && flow !== 'expense') continue;
     const [year, month, day] = calendarDate(transaction.date).split('-').map(Number);
     const group = groups.get(groupKey(new Date(year, month - 1, day)));
-    if (group) group[transaction.type] += transaction.amount || 0;
+    if (group) group[flow] += transaction.amount || 0;
   }
   return Array.from(groups.values()).map(group => ({ ...group, income: roundMoney(group.income), expense: roundMoney(group.expense) }));
 }
 
-export function dashboardExpenseCategories(transactions: Pick<Transaction, 'type' | 'amount' | 'category'>[]) {
-  const totals = transactions.filter(transaction => transaction.type === 'expense').reduce<Record<string, number>>((categories, transaction) => {
+export function dashboardExpenseCategories(transactions: Pick<Transaction, 'type' | 'amount' | 'category' | 'transferDirection'>[]) {
+  const totals = transactions.filter(transaction => transactionFlowType(transaction) === 'expense').reduce<Record<string, number>>((categories, transaction) => {
     const category = transaction.category || 'Chưa phân loại';
     categories[category] = (categories[category] || 0) + (transaction.amount || 0);
     return categories;

@@ -1,11 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { getBudgetCycle, getBudgetSpent, getDebtPaid, getDebtRemaining, parsePositiveAmount, summarizeTransactions } from './finance';
+import { debtPaymentBalance, getBudgetCycle, getBudgetSpent, getDebtPaid, getDebtRemaining, parsePositiveAmount, summarizeTransactions, transactionFlowType } from './finance';
 
 const budget = { name: 'Ăn uống', category: 'Ăn uống', startDate: '2025-01-31', period: 'month' as const };
 
 describe('finance', () => {
   it('separates transfers from income and expense', () => {
     expect(summarizeTransactions([{ type: 'income', amount: 1000 }, { type: 'expense', amount: 250 }, { type: 'transfer', amount: 700 }])).toEqual({ income: 1000, expense: 250, transfer: 700, net: 750, savingsRate: 75 });
+  });
+  it('counts linked debt flows as income and expense while other transfers stay internal', () => {
+    expect(transactionFlowType({ type: 'transfer', transferDirection: 'debt_collection' })).toBe('income');
+    expect(transactionFlowType({ type: 'transfer', transferDirection: 'debt_payment' })).toBe('expense');
+    expect(transactionFlowType({ type: 'transfer', transferDirection: 'deposit' })).toBe('transfer');
+    expect(transactionFlowType({ type: 'expense', transferDirection: null })).toBe('expense');
+    const totals = summarizeTransactions([
+      { type: 'income', amount: 1000 },
+      { type: 'expense', amount: 250 },
+      { type: 'transfer', amount: 500, transferDirection: 'debt_collection' },
+      { type: 'transfer', amount: 300, transferDirection: 'debt_payment' },
+      { type: 'transfer', amount: 700, transferDirection: 'deposit' },
+      { type: 'transfer', amount: 50 },
+    ]);
+    expect(totals).toMatchObject({ income: 1500, expense: 550, transfer: 750, net: 950 });
   });
   it('validates positive amounts and precision', () => {
     expect(parsePositiveAmount('0')).toBeNull();
@@ -35,5 +50,18 @@ describe('finance', () => {
     expect(getDebtPaid({ amount: 100, completed: true })).toBe(100);
     expect(getDebtPaid({ amount: 100, completed: false, paidAmount: 30 })).toBe(30);
     expect(getDebtRemaining({ amount: 100, completed: false, paidAmount: 30 })).toBe(70);
+  });
+  it('treats missing paid amounts as zero and derives the balance after each payment', () => {
+    expect(getDebtPaid({ amount: 100, completed: false, paidAmount: null as unknown as number })).toBe(0);
+    expect(getDebtRemaining({ amount: 100, completed: false, paidAmount: null as unknown as number })).toBe(100);
+    expect(getDebtPaid({ amount: 100, completed: true, paidAmount: null as unknown as number })).toBe(100);
+    expect(getDebtPaid({ amount: 100, completed: false, paidAmount: '30' as unknown as number })).toBe(30);
+    expect(debtPaymentBalance({ amount: 500, completed: false, paidAmount: 100 }, 150)).toEqual({ paidAmount: 250, completed: false });
+    expect(debtPaymentBalance({ amount: 500, completed: false, paidAmount: 400 }, 100)).toEqual({ paidAmount: 500, completed: true });
+    expect(debtPaymentBalance({ amount: 500, completed: false, paidAmount: 400 }, 999)).toEqual({ paidAmount: 500, completed: true });
+    expect(debtPaymentBalance({ amount: 500, completed: false, paidAmount: null as unknown as number }, 500)).toEqual({ paidAmount: 500, completed: true });
+    const settled = debtPaymentBalance({ amount: 500, completed: false, paidAmount: 400 }, 100);
+    expect(getDebtRemaining({ amount: 500, ...settled })).toBe(0);
+    expect(getDebtPaid({ amount: 500, ...settled })).toBe(500);
   });
 });

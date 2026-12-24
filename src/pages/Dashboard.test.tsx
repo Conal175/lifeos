@@ -84,6 +84,22 @@ describe('combined dashboard and reports', () => {
     expect(points('category-data').map(point => point.name)).not.toContain('Ngoài kỳ');
   });
 
+  it('counts debt collections as income and repayments as expense in totals and charts', () => {
+    data.transactions = [
+      transaction('salary', 0, 'income', 1000),
+      { id: 'collect', date: date(0), type: 'transfer', amount: 300, category: 'Nợ', transferDirection: 'debt_collection' },
+      { id: 'repay', date: date(0), type: 'transfer', amount: 200, category: 'Nợ', transferDirection: 'debt_payment' },
+      { id: 'save', date: date(0), type: 'transfer', amount: 50, category: 'Tiết kiệm', transferDirection: 'deposit' },
+    ];
+    renderDashboard();
+    expect(finance().getByText(`+${money(1300)} ₫`)).toBeTruthy();
+    expect(finance().getByText(`${money(200)} ₫`)).toBeTruthy();
+    expect(finance().getByText(`${money(1100)} ₫`)).toBeTruthy();
+    expect(points('cash-flow').reduce((sum, point) => sum + (point.income || 0), 0)).toBe(1300);
+    expect(points('cash-flow').reduce((sum, point) => sum + (point.expense || 0), 0)).toBe(200);
+    expect(points('category-data').map(point => point.name)).toEqual(['Nợ']);
+  });
+
   it('keeps budget cycles, savings balances and investment interest separate from the report filter', () => {
     data.transactions = [transaction('today', 0, 'expense', 40), transaction('cycle', -10, 'expense', 20), transaction('prior', -16, 'expense', 100)];
     data.budgets = [{ id: 'budget', name: 'Ăn uống', category: 'Ăn uống', limit: 100, period: 'month', startDate: date(-15) }];

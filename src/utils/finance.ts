@@ -12,11 +12,19 @@ export function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-export function summarizeTransactions(transactions: Pick<Transaction, 'type' | 'amount'>[]) {
+/** Dòng tiền thực tế đối với số dư: giao dịch liên kết khoản nợ được tính như thu/chi, tiết kiệm vẫn là nội bộ. */
+export function transactionFlowType(transaction: Pick<Transaction, 'type' | 'transferDirection'>): Transaction['type'] {
+  if (transaction.type === 'transfer' && transaction.transferDirection === 'debt_collection') return 'income';
+  if (transaction.type === 'transfer' && transaction.transferDirection === 'debt_payment') return 'expense';
+  return transaction.type;
+}
+
+export function summarizeTransactions(transactions: Pick<Transaction, 'type' | 'amount' | 'transferDirection'>[]) {
   const totals = transactions.reduce((result, transaction) => {
-    if (transaction.type === 'income') result.income += transaction.amount || 0;
-    if (transaction.type === 'expense') result.expense += transaction.amount || 0;
-    if (transaction.type === 'transfer') result.transfer += transaction.amount || 0;
+    const flow = transactionFlowType(transaction);
+    if (flow === 'income') result.income += transaction.amount || 0;
+    else if (flow === 'expense') result.expense += transaction.amount || 0;
+    else result.transfer += transaction.amount || 0;
     return result;
   }, { income: 0, expense: 0, transfer: 0 });
   const income = roundMoney(totals.income);
@@ -65,12 +73,19 @@ export function getBudgetSpent(budget: Pick<Budget, 'startDate' | 'period' | 'ca
 }
 
 export function getDebtPaid(debt: Pick<Debt, 'amount' | 'completed' | 'paidAmount'>): number {
-  if (debt.paidAmount !== undefined && debt.paidAmount !== null) return debt.paidAmount;
-  return debt.completed ? debt.amount : 0;
+  const amount = Math.max(0, Number(debt.amount) || 0);
+  if (debt.completed) return amount;
+  return Math.min(amount, Math.max(0, roundMoney(Number(debt.paidAmount) || 0)));
 }
 
 export function getDebtRemaining(debt: Pick<Debt, 'amount' | 'completed' | 'paidAmount'>): number {
-  return Math.max(0, roundMoney(debt.amount - getDebtPaid(debt)));
+  return Math.max(0, roundMoney((Number(debt.amount) || 0) - getDebtPaid(debt)));
+}
+
+export function debtPaymentBalance(debt: Pick<Debt, 'amount' | 'completed' | 'paidAmount'>, payment: number): { paidAmount: number; completed: boolean } {
+  const amount = Math.max(0, Number(debt.amount) || 0);
+  const paidAmount = Math.min(amount, roundMoney(getDebtPaid(debt) + Math.max(0, Number(payment) || 0)));
+  return { paidAmount, completed: paidAmount >= amount };
 }
 
 export function isLinkedTransaction(transaction: Pick<Transaction, 'savingsMovementId' | 'debtPaymentId'>): boolean {

@@ -36,6 +36,8 @@ export interface Transaction {
   description: string;
   tags: string[];
   date: string;
+  /** Optional Vietnam wall-clock time; legacy and source-linked records may only have a date. */
+  time?: string | null;
   transferDirection?: TransferDirection | null;
   savingsMovementId?: string | null;
   debtPaymentId?: string | null;

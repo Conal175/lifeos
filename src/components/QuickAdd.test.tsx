@@ -3,13 +3,13 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QuickAdd } from './QuickAdd';
 
-const data = vi.hoisted(() => ({ add: vi.fn(), budgets: [] as any[], journal: [] as any[] }));
+const data = vi.hoisted(() => ({ add: vi.fn(), budgets: [] as any[], journal: [] as any[], transactions: [] as any[] }));
 vi.mock('../context/AppContext', () => ({ useApp: () => ({ user: { id: 'user' } }) }));
-vi.mock('../hooks/useData', () => ({ useTableData: (table: string) => ({ data: table === 'budgets' ? data.budgets : table === 'journal' ? data.journal : [], addRecord: (record: any) => data.add(table, record), isSaving: false, mutationError: null }) }));
+vi.mock('../hooks/useData', () => ({ useTableData: (table: string) => ({ data: table === 'budgets' ? data.budgets : table === 'journal' ? data.journal : table === 'transactions' ? data.transactions : [], addRecord: (record: any) => data.add(table, record), isSaving: false, mutationError: null }) }));
 
-beforeEach(() => { data.add.mockReset(); data.add.mockResolvedValue(true); data.budgets = []; data.journal = []; });
-afterEach(cleanup);
-function page() { return render(<MemoryRouter><QuickAdd onClose={vi.fn()} /></MemoryRouter>); }
+beforeEach(() => { data.add.mockReset(); data.add.mockResolvedValue(true); data.budgets = []; data.journal = []; data.transactions = []; sessionStorage.clear(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); sessionStorage.clear(); });
+function page(onClose = vi.fn(), initialKind?: 'task' | 'transaction') { return render(<MemoryRouter><QuickAdd onClose={onClose} initialKind={initialKind} /></MemoryRouter>); }
 
 describe('global quick add', () => {
   it('saves a task without leaving the current page', async () => {
@@ -27,6 +27,27 @@ describe('global quick add', () => {
     fireEvent.change(screen.getByLabelText('Số tiền (₫)'), { target: { value: '25000' } });
     fireEvent.click(screen.getByRole('button', { name: 'Thêm giao dịch' }));
     await waitFor(() => expect(data.add).toHaveBeenCalledWith('transactions', expect.objectContaining({ amount: 25000, category: 'Ăn uống', type: 'expense' })));
+  });
+
+  it('captures the moment the transaction tab is pressed and allows editing its date/time', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-20T17:00:00Z')); const close = vi.fn(); page(close);
+    vi.setSystemTime(new Date('2026-12-20T17:05:09Z')); fireEvent.click(screen.getByRole('button', { name: 'Giao dịch' }));
+    expect((screen.getByLabelText('Ngày giao dịch') as HTMLInputElement).value).toBe('2026-12-21'); expect((screen.getByLabelText('Giờ giao dịch') as HTMLInputElement).value).toBe('00:05:09');
+    vi.setSystemTime(new Date('2026-12-21T12:30:00Z')); fireEvent.change(screen.getByLabelText('Số tiền (₫)'), { target: { value: '50.000' } }); fireEvent.change(screen.getByLabelText('Ngày giao dịch'), { target: { value: '2026-12-19' } }); fireEvent.change(screen.getByLabelText('Giờ giao dịch'), { target: { value: '18:42:17' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm giao dịch' })); await waitFor(() => expect(data.add).toHaveBeenCalledWith('transactions', expect.objectContaining({ amount: 50000, date: '2026-12-19', time: '18:42:17' }))); expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('shares historical categories and keeps a transaction draft across closing', () => {
+    data.transactions = [{ id: 'old', type: 'expense', category: 'Cà phê', date: '2026-12-20', amount: 100 }];
+    const first = page(vi.fn(), 'transaction'); expect((screen.getByLabelText('Danh mục') as HTMLSelectElement).value).toBe('Cà phê');
+    fireEvent.change(screen.getByLabelText('Số tiền (₫)'), { target: { value: '25000' } }); fireEvent.change(screen.getByLabelText('Mô tả giao dịch'), { target: { value: 'Nháp' } }); first.unmount();
+    page(vi.fn(), 'transaction'); expect((screen.getByLabelText('Mô tả giao dịch') as HTMLTextAreaElement).value).toBe('Nháp'); expect(screen.getByText('Đã khôi phục bản nháp giao dịch chưa lưu.')).toBeTruthy();
+  });
+
+  it('supports save-and-add without resetting the selected transaction datetime', async () => {
+    page(vi.fn(), 'transaction'); fireEvent.change(screen.getByLabelText('Số tiền (₫)'), { target: { value: '50000' } }); fireEvent.change(screen.getByLabelText('Giờ giao dịch'), { target: { value: '18:42:17' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu & thêm tiếp' })); await waitFor(() => expect(data.add).toHaveBeenCalledWith('transactions', expect.objectContaining({ amount: 50000, time: '18:42:17' })));
+    expect(screen.getByRole('dialog')).toBeTruthy(); expect((screen.getByLabelText('Số tiền (₫)') as HTMLInputElement).value).toBe(''); expect((screen.getByLabelText('Giờ giao dịch') as HTMLInputElement).value).toBe('18:42:17');
   });
 
   it('removes notes and defaults an event to one hour', async () => {

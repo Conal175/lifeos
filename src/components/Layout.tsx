@@ -399,7 +399,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           return <button key={item.label} type="button" aria-label={item.label} aria-expanded={item.label === 'Khác' ? sidebarOpen : showQuickAdd} onClick={() => item.label === 'Khác' ? setSidebarOpen(true) : setShowQuickAdd(true)} className={className}><Icon className={`h-5 w-5 ${item.label === 'Thêm' ? 'rounded-md bg-indigo-600 p-0.5 text-white' : ''}`} /><span>{item.label}</span></button>;
         })}
       </nav>
-      {showQuickAdd && <QuickAdd onClose={closeQuickAdd} />}
+      {showQuickAdd && <QuickAdd onClose={closeQuickAdd} initialKind={location.pathname === '/finance' ? 'transaction' : 'task'} />}
     </div>
   );
 }

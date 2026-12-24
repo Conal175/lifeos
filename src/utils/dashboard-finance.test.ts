@@ -3,7 +3,7 @@ import { calendarDate, parseLocalDate } from './date';
 import { dashboardCashFlow, dashboardExpenseCategories, dashboardFinanceRange, dashboardPeriod, dashboardTransactions } from './dashboard-finance';
 
 const range = (period: 'week' | 'month' | 'year', end = '2026-12-21') => dashboardFinanceRange(period, parseLocalDate(end));
-const tx = (date: string, type: 'income' | 'expense' | 'transfer', amount: number, category = 'Ăn uống') => ({ date, type, amount, category });
+const tx = (date: string, type: 'income' | 'expense' | 'transfer', amount: number, category = 'Ăn uống', transferDirection?: 'deposit' | 'withdraw' | 'debt_payment' | 'debt_collection') => ({ date, type, amount, category, ...(transferDirection ? { transferDirection } : {}) });
 
 describe('dashboard finance ranges and charts', () => {
   it('uses the Reports rolling periods, including month end and leap-year boundaries', () => {
@@ -29,6 +29,27 @@ describe('dashboard finance ranges and charts', () => {
     const yearly = dashboardCashFlow(transactions, 'year', range('year'));
     expect(yearly).toHaveLength(13); expect(yearly[0]).toEqual({ date: '12/25', income: 7, expense: 0 }); expect(yearly[11]).toEqual({ date: '11/26', income: 0, expense: 5 }); expect(yearly.at(-1)).toEqual({ date: '12/26', income: 30, expense: 3 });
     expect(yearly.reduce((sum, point) => sum + point.income, 0)).toBe(37);
+  });
+
+  it('counts debt collections and repayments in cash flow but keeps other transfers out', () => {
+    const transactions = [
+      tx('2026-12-21', 'income', 10),
+      tx('2026-12-21', 'transfer', 40, 'Nợ', 'debt_collection'),
+      tx('2026-12-21', 'transfer', 15, 'Nợ', 'debt_payment'),
+      tx('2026-12-21', 'transfer', 99, 'Tiết kiệm', 'deposit'),
+    ];
+    const daily = dashboardCashFlow(transactions, 'week', range('week'));
+    expect(daily.at(-1)).toEqual({ date: '21/12', income: 50, expense: 15 });
+  });
+
+  it('includes debt repayments in expense categories but not other transfers', () => {
+    const transactions = [
+      tx('2026-12-21', 'expense', 5, 'Ăn uống'),
+      tx('2026-12-21', 'transfer', 30, 'Nợ', 'debt_payment'),
+      tx('2026-12-21', 'transfer', 50, 'Nợ', 'debt_collection'),
+      tx('2026-12-21', 'transfer', 99, 'Tiết kiệm', 'deposit'),
+    ];
+    expect(dashboardExpenseCategories(transactions)).toEqual([{ name: 'Nợ', value: 30 }, { name: 'Ăn uống', value: 5 }]);
   });
 
   it('shows only expenses in descending order and keeps the top six categories', () => {

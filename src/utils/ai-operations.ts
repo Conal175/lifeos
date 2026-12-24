@@ -4,7 +4,7 @@ import type { Event, Task, User } from '../types';
 import { applySavingsMovement, deleteData, deleteDebtRecord, deleteSavingsGoalRecord, fetchAiOperationRows, fetchUserProfile, getSession, insertData, recordDebtPayment, updateData } from '../lib/supabase';
 import { aiMilestoneId, aiRecordId, aiSubtaskId, findCalendarConflicts, normalizeAiTitle, uniqueAiTitles } from './ai-planning';
 import { eventDate, eventTime, getEventOccurrence } from './calendar';
-import { getDebtPaid, getDebtRemaining, isLinkedTransaction, parsePositiveAmount } from './finance';
+import { debtPaymentBalance, getDebtPaid, getDebtRemaining, isLinkedTransaction, parsePositiveAmount } from './finance';
 import { getErrorMessage } from './errors';
 import { investmentMaturityDate, investmentTermFields, investmentValidation, isInterestInvestment } from '../../shared/investments';
 import { taskStatusPatch, taskSubtasksPatch } from './tasks';
@@ -282,7 +282,7 @@ async function run(operations: AiOperation[], deps: AiOperationDependencies, sav
         if ((state.get('debt_payments') || []).some(item => item.id === requestId)) { outcome('skipped', 'Thanh toán này đã được ghi; không tạo trùng.', current.id); continue; }
         const remaining = getDebtRemaining(current as any); if (operation.amount! > remaining) failed('Số tiền không được vượt quá phần nợ còn lại.');
         if (save) await deps.debtPayment(current.id, operation.amount!, operation.createTransaction ?? false, operation.date!, requestId);
-        current.paidAmount = getDebtPaid(current as any) + operation.amount!; current.completed = current.paidAmount >= current.amount; outcome(save ? 'saved' : 'ready', save ? 'Đã ghi thanh toán/thu nợ.' : 'Sẽ ghi thanh toán/thu nợ; không chuyển tiền thực tế.', current.id); continue;
+        const nextBalance = debtPaymentBalance(current as any, operation.amount!); current.paidAmount = nextBalance.paidAmount; current.completed = nextBalance.completed; outcome(save ? 'saved' : 'ready', save ? 'Đã ghi thanh toán/thu nợ.' : 'Sẽ ghi thanh toán/thu nợ; không chuyển tiền thực tế.', current.id); continue;
       }
       if (module === 'notification' && verb === 'read') {
         if (current.read) { outcome('skipped', 'Thông báo đã được đánh dấu đã đọc.', current.id); continue; }

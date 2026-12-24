@@ -49,7 +49,7 @@ const legacyKeys: Record<string, BackupTable> = {
 };
 
 const fields: Record<BackupTable, string[]> = {
-  transactions: ['id', 'type', 'amount', 'category', 'description', 'date', 'tags', 'created_at', 'transfer_direction', 'savings_movement_id', 'debt_payment_id'],
+  transactions: ['id', 'type', 'amount', 'category', 'description', 'date', 'transaction_time', 'tags', 'created_at', 'transfer_direction', 'savings_movement_id', 'debt_payment_id'],
   budgets: ['id', 'name', 'category', 'limit', 'spent', 'period', 'start_date', 'created_at'],
   debts: ['id', 'type', 'amount', 'person', 'description', 'due_date', 'completed', 'paid_amount', 'created_at'],
   investments: ['id', 'name', 'type', 'quantity', 'buy_price', 'current_price', 'principal', 'annual_rate', 'start_date', 'maturity_date', 'term_months', 'interest_received', 'institution', 'created_at'],
@@ -67,7 +67,7 @@ const fields: Record<BackupTable, string[]> = {
 };
 
 const aliases: Record<string, string> = {
-  dueDate: 'due_date', startDate: 'start_date', endDate: 'end_date', createdAt: 'created_at', updatedAt: 'updated_at', completedAt: 'completed_at', completedDates: 'completed_dates', sleepHours: 'sleep_hours', completedHabits: 'completed_habits', estimatedHours: 'estimated_hours', currentPrice: 'current_price', annualRate: 'annual_rate', maturityDate: 'maturity_date', termMonths: 'term_months', interestReceived: 'interest_received', transferDirection: 'transfer_direction', savingsMovementId: 'savings_movement_id', debtPaymentId: 'debt_payment_id', goalId: 'goal_id', debtId: 'debt_id', paidAmount: 'paid_amount', taskId: 'task_id', avgPrice: 'buy_price', targetPerDay: 'target', attachments: 'images', locked: 'is_private', startTime: 'start_time', endTime: 'end_time',
+  dueDate: 'due_date', startDate: 'start_date', endDate: 'end_date', createdAt: 'created_at', updatedAt: 'updated_at', completedAt: 'completed_at', completedDates: 'completed_dates', sleepHours: 'sleep_hours', completedHabits: 'completed_habits', estimatedHours: 'estimated_hours', currentPrice: 'current_price', annualRate: 'annual_rate', maturityDate: 'maturity_date', termMonths: 'term_months', interestReceived: 'interest_received', transferDirection: 'transfer_direction', savingsMovementId: 'savings_movement_id', debtPaymentId: 'debt_payment_id', goalId: 'goal_id', debtId: 'debt_id', paidAmount: 'paid_amount', taskId: 'task_id', avgPrice: 'buy_price', targetPerDay: 'target', attachments: 'images', locked: 'is_private', startTime: 'start_time', endTime: 'end_time', time: 'transaction_time', transactionTime: 'transaction_time',
 };
 
 const numericFields = new Set(['amount', 'limit', 'spent', 'quantity', 'buy_price', 'current_price', 'principal', 'annual_rate', 'term_months', 'interest_received', 'target', 'current', 'estimated_hours', 'weight', 'sleep_hours', 'paid_amount', 'streak', 'mood']);
@@ -154,7 +154,7 @@ function normalizeRow(table: BackupTable, raw: unknown): BackupRecord {
 
   for (const [key, value] of Object.entries(row)) {
     if (value === null || value === undefined) continue;
-    if (value === '' && (optionalDateFields.has(key) || timestampFields.has(key) || key === 'start_time' || key === 'end_time')) { delete row[key]; continue; }
+    if (value === '' && (optionalDateFields.has(key) || timestampFields.has(key) || key === 'start_time' || key === 'end_time' || key === 'transaction_time')) { delete row[key]; continue; }
     if (textFields.has(key) && typeof value !== 'string') fail(`Giá trị văn bản không hợp lệ trong ${BACKUP_LABELS[table]}.`);
     if (numericFields.has(key)) {
       if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) fail(`Giá trị số không hợp lệ trong ${BACKUP_LABELS[table]}.`);
@@ -174,6 +174,10 @@ function normalizeRow(table: BackupTable, raw: unknown): BackupRecord {
   }
   for (const key of requiredFields[table]) if (row[key] === undefined || row[key] === null || row[key] === '') fail(`Thiếu ${key} trong ${BACKUP_LABELS[table]}.`);
   if (table === 'transactions') {
+    if (row.transaction_time !== undefined && row.transaction_time !== null) {
+      if (typeof row.transaction_time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(row.transaction_time)) fail('Giờ giao dịch không hợp lệ.');
+      if (row.transaction_time.length === 5) row.transaction_time += ':00';
+    }
     if (!['income', 'expense', 'transfer'].includes(String(row.type))) fail('Loại giao dịch không hợp lệ.');
     if (typeof row.amount !== 'number' || row.amount <= 0) fail('Số tiền giao dịch phải lớn hơn 0.');
     if (row.transfer_direction !== undefined && row.transfer_direction !== null && !['deposit', 'withdraw', 'debt_payment', 'debt_collection'].includes(String(row.transfer_direction))) fail('Hướng chuyển tiền không hợp lệ.');
