@@ -15,6 +15,7 @@ describe('Google Calendar account connection', () => {
     render(<GoogleCalendarSync userId="user-1" />);
     expect(await screen.findByRole('button', { name: 'Kết nối Google Calendar' })).toBeTruthy();
     expect(screen.getByText(/Mỗi tài khoản Life OS kết nối Google riêng/)).toBeTruthy(); expect(screen.getByText(/Tạo, sửa và xóa từ web được gửi trực tiếp lên Google/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Chính sách quyền riêng tư' }).getAttribute('href')).toBe('/privacy');
     expect(connectGoogleCalendar).not.toHaveBeenCalled();
   });
 

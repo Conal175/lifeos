@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Chính sách quyền riêng tư của Life OS: dữ liệu tài khoản, Google Calendar, cách lưu trữ, chia sẻ, ngắt kết nối và yêu cầu xóa dữ liệu.">
+  <meta name="theme-color" content="#4f46e5">
+  <link rel="canonical" href="https://lifeos-plum.vercel.app/privacy">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/legal.css">
+  <title>Chính sách quyền riêng tư | Life OS</title>
+</head>
+<body>
+  <a class="skip" href="#main">Bỏ qua điều hướng</a>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Life OS – trang chủ"><span class="brand-mark" aria-hidden="true">✦</span><span>Life OS</span></a>
+    <nav class="topnav" aria-label="Điều hướng chính"><a href="/" >Trang chủ</a><a href="/privacy" aria-current="page">Quyền riêng tư</a><a href="/terms">Điều khoản</a></nav>
+  </header>
+  <main id="main">
+    <div class="hero">
+      <p class="eyebrow">Thông tin pháp lý</p>
+      <h1>Chính sách quyền riêng tư</h1>
+      <p class="intro">Life OS giúp bạn quản lý công việc, lịch, tài chính cá nhân, mục tiêu, ghi chú và nhật ký. Chính sách này giải thích dữ liệu chúng tôi xử lý, lý do sử dụng và quyền của bạn, kể cả khi bạn kết nối Google Calendar.</p>
+      <p class="updated">Ngày có hiệu lực: <time datetime="2026-12-21">21 tháng 12 năm 2026</time></p>
+    </div>
+    <article class="card" aria-label="Nội dung chính sách quyền riêng tư">
+      <section>
+        <h2>1. Dữ liệu chúng tôi xử lý</h2>
+        <ul>
+          <li><strong>Tài khoản:</strong> email đăng ký, tên hiển thị nếu bạn cung cấp và các tùy chọn hồ sơ, ngôn ngữ, giao diện hoặc thông báo. Việc xác thực tài khoản được xử lý qua Supabase; Life OS không lưu mật khẩu Google.</li>
+          <li><strong>Nội dung bạn nhập:</strong> công việc, sự kiện, ghi chú, nhật ký, mục tiêu, thói quen, hoạt động, giao dịch, ngân sách, nợ, quỹ và đầu tư, tùy theo tính năng bạn sử dụng.</li>
+          <li><strong>Thông tin kỹ thuật:</strong> phiên đăng nhập, tùy chọn cần thiết trong trình duyệt và thông tin kỹ thuật do hạ tầng cung cấp để vận hành, bảo vệ và khắc phục dịch vụ. Không dùng dữ liệu này để bán hoặc quảng cáo nhắm mục tiêu.</li>
+        </ul>
+      </section>
+      <section>
+        <h2>2. Dữ liệu Google Calendar và mục đích sử dụng</h2>
+        <p>Kết nối Google Calendar là <strong>tùy chọn</strong>. Mỗi tài khoản Life OS chỉ kết nối tài khoản Google mà người dùng chọn và cấp quyền. Life OS có thể xử lý:</p>
+        <ul>
+          <li>Email Google, mã và tên lịch, múi giờ, màu, quyền truy cập và trạng thái hiển thị.</li>
+          <li>Tiêu đề, mô tả, ngày/giờ, địa điểm, trạng thái, lịch lặp, nhắc nhở, thông tin khách mời và phản hồi, người tổ chức, liên kết cuộc họp, tệp đính kèm dưới dạng liên kết/siêu dữ liệu và mã sự kiện khi Google cung cấp.</li>
+          <li>Token truy cập và làm mới để duy trì kết nối; các token này được mã hóa ở máy chủ và không được trả về trình duyệt. Life OS sử dụng thông tin này để hiển thị, tìm kiếm và đồng bộ lịch, cũng như thực hiện thao tác bạn yêu cầu trên lịch có quyền phù hợp.</li>
+        </ul>
+        <p>Ứng dụng yêu cầu <code>openid</code> và <code>email</code> để xác định tài khoản Google; <code>calendar.readonly</code> để đọc danh sách lịch và dữ liệu lịch; <code>calendar.events</code> để tạo, sửa và xóa sự kiện; và <code>calendar</code> để quản lý lịch khi bạn dùng chức năng đó, ví dụ tạo hoặc xóa lịch phụ. Quyền thực tế của lịch chia sẻ vẫn do Google và chủ lịch quyết định.</p>
+      </section>
+      <section>
+        <h2>3. Chia sẻ dữ liệu và trí tuệ nhân tạo</h2>
+        <p>Life OS dùng <strong>Supabase</strong> để xác thực và lưu dữ liệu tài khoản, <strong>Vercel</strong> để vận hành trang web và API, và <strong>Google Calendar API</strong> khi bạn kết nối lịch. Các nhà cung cấp xử lý dữ liệu cần thiết để cung cấp dịch vụ của họ. Life OS không bán dữ liệu người dùng hoặc dữ liệu Google, không dùng dữ liệu Google cho quảng cáo và không dùng dữ liệu Google để huấn luyện mô hình AI riêng.</p>
+        <p>Trợ lý AI là tính năng riêng. Nếu bạn chủ động bật quyền đọc dữ liệu và gửi yêu cầu, nội dung được phép có thể được gửi đến <strong>Google Gemini</strong> để xử lý yêu cầu; nội dung này có thể gồm tiêu đề, mô tả hoặc thời gian sự kiện đã đồng bộ nếu có liên quan. Chỉ kết nối Google Calendar không tự động gửi dữ liệu lịch cho AI. Bạn có thể tắt quyền đọc dữ liệu trong cài đặt trợ lý; không gửi thông tin nhạy cảm không cần thiết.</p>
+      </section>
+      <section>
+        <h2>4. Lưu trữ và bảo mật</h2>
+        <p>Dữ liệu tài khoản và bản sao sự kiện được lưu theo tài khoản trong Supabase, có kiểm soát truy cập theo tài khoản. Token Google được mã hóa bằng AES-256-GCM ở máy chủ; phiên đăng nhập và một số tùy chọn có thể được lưu trong trình duyệt. Cookie OAuth ngắn hạn chỉ được dùng để xác thực quy trình kết nối. Không có hệ thống nào an toàn tuyệt đối; hãy bảo vệ tài khoản và thiết bị của bạn.</p>
+      </section>
+      <section>
+        <h2>5. Lưu giữ, ngắt kết nối và xóa dữ liệu</h2>
+        <p>Dữ liệu được lưu trong thời gian cần thiết để cung cấp dịch vụ hoặc đến khi bạn xóa dữ liệu hoặc yêu cầu hỗ trợ. Khi bạn ngắt Google Calendar trong Life OS, bản ghi kết nối và token được xóa, bản sao sự kiện nhập từ Google được gỡ, và sự kiện do Life OS tạo được giữ trong Life OS nhưng gỡ liên kết. Thao tác này không xóa lịch hoặc sự kiện gốc trên Google. Bạn cũng có thể thu hồi quyền trực tiếp tại <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">kết nối tài khoản Google</a>.</p>
+        <p>Bạn có thể xóa nội dung trong các chức năng hỗ trợ hoặc liên hệ để yêu cầu xóa tài khoản hay dữ liệu không thể tự xóa. Chúng tôi có thể cần xác minh quyền sở hữu trước khi xử lý. Một số bản sao lưu hoặc nhật ký kỹ thuật có thể còn lại trong thời gian cần thiết cho vận hành, bảo mật hoặc nghĩa vụ pháp lý.</p>
+      </section>
+      <section>
+        <h2>6. Quyền của bạn và liên hệ</h2>
+        <p>Bạn có thể yêu cầu xem, sửa, xuất hoặc xóa dữ liệu theo chức năng có sẵn và quy định áp dụng. Nếu có câu hỏi về dữ liệu, quyền Google hoặc chính sách này, liên hệ <a class="contact" href="mailto:tranvancong9988@gmail.com">tranvancong9988@gmail.com</a>. Không gửi mật khẩu hoặc mã xác thực qua email.</p>
+        <p>Chúng tôi có thể cập nhật chính sách này khi tính năng hoặc cách xử lý dữ liệu thay đổi; ngày có hiệu lực ở đầu trang sẽ được cập nhật. Xem thêm <a href="/terms">Điều khoản sử dụng</a>.</p>
+      </section>
+    </article>
+  </main>
+  <footer><span>© 2026 Life OS.</span><nav aria-label="Thông tin pháp lý"><a href="/privacy" aria-current="page">Chính sách quyền riêng tư</a><a href="/terms">Điều khoản sử dụng</a></nav></footer>
+</body>
+</html>

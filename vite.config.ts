@@ -13,6 +13,12 @@ const __dirname = path.dirname(__filename);
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const serverEnv = loadEnv(mode, process.cwd(), ['VITE_', 'AI_', 'GEMINI_', 'SUPABASE_', 'GOOGLE_']);
+  const installPublicPages = (server: ViteDevServer | PreviewServer) => {
+    server.middlewares.use((req, _res, next) => {
+      if (req.url && (req.method === 'GET' || req.method === 'HEAD')) req.url = req.url.replace(/^\/(privacy|terms)\/?(?=\?|$)/, '/$1/index.html');
+      next();
+    });
+  };
   const installAiApi = (server: ViteDevServer | PreviewServer) => {
     server.middlewares.use('/api/google-calendar/callback', (req, res) => { void handleGoogleCalendarRequest(req, res, serverEnv, true); });
     server.middlewares.use('/api/google-calendar', (req, res) => { void handleGoogleCalendarRequest(req, res, serverEnv); });
@@ -27,6 +33,10 @@ export default defineConfig(({ mode }) => {
     server: { host: '0.0.0.0', allowedHosts: ['.e2b.app'] },
     preview: { host: '0.0.0.0', allowedHosts: ['.e2b.app'] },
     plugins: [react(), tailwindcss(), viteSingleFile(), {
+      name: 'lifeos-public-pages',
+      configureServer: installPublicPages,
+      configurePreviewServer: installPublicPages,
+    }, {
       name: 'lifeos-ai-api',
       configureServer: installAiApi,
       configurePreviewServer: installAiApi,

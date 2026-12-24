@@ -17,6 +17,13 @@ beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
 
 describe('production authentication', () => {
+  it('shows public product information and links to both legal pages without signing in', () => {
+    renderAuth();
+    expect(screen.getByText(/Life OS giúp bạn quản lý công việc, lịch, tài chính cá nhân/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Chính sách quyền riêng tư' }).getAttribute('href')).toBe('/privacy');
+    expect(screen.getByRole('link', { name: 'Điều khoản sử dụng' }).getAttribute('href')).toBe('/terms');
+  });
+
   it('shows a Vietnamese login error and preserves the form', async () => {
     vi.mocked(signIn).mockRejectedValue(new Error('Invalid login credentials'));
     renderAuth(); fillLogin(); fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));

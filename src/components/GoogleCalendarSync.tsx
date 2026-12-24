@@ -91,6 +91,6 @@ export function GoogleCalendarSync({ userId, onSynced, onStatusChange }: Props) 
       {busy === 'complete' && <span className="text-xs text-slate-500 dark:text-slate-400">Đang hoàn tất kết nối Google…</span>}
     </div>
     {confirmDisconnect && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"><p>Ngắt kết nối sẽ gỡ bản sao sự kiện Google trong Life OS, không xóa lịch trên Google và không ảnh hưởng sự kiện bạn tạo trong Life OS.</p><div className="mt-2 flex gap-2"><button type="button" onClick={() => setConfirmDisconnect(false)} className={buttonClass}>Hủy</button><button type="button" onClick={() => void disconnect()} disabled={Boolean(busy)} className={primaryClass}>Xác nhận ngắt</button></div></div>}
-    <p className="flex items-start gap-1.5 text-[11px] leading-5 text-slate-500 dark:text-slate-400"><ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />Token được mã hóa; dữ liệu tách theo tài khoản Life OS.</p>
+    <div className="flex flex-wrap items-start gap-x-3 gap-y-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400"><p className="flex items-start gap-1.5"><ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />Token được mã hóa; dữ liệu tách theo tài khoản Life OS.</p><a href="/privacy" target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 hover:underline dark:text-indigo-400">Chính sách quyền riêng tư</a></div>
   </section>;
 }
