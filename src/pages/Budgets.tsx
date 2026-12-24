@@ -84,11 +84,13 @@ export function Budgets() {
   };
 
   const handleEditBudget = (budget: typeof budgets[0]) => { 
+    setActionError(null);
     setBudgetForm({ name: budget.name, category: budget.category || '', limit: budget.limit.toString(), period: budget.period, startDate: budget.startDate.split('T')[0] }); 
     setEditingBudget(budget.id); 
     setShowBudgetModal(true); 
   };
   const handleEditDebt = (debt: typeof debts[0]) => { 
+    setActionError(null);
     setDebtForm({ type: debt.type, amount: debt.amount.toString(), person: debt.person, description: debt.description || '', dueDate: debt.dueDate ? debt.dueDate.split('T')[0] : getLocalDateString() });
     setEditingDebt(debt.id); 
     setShowDebtModal(true); 
@@ -144,7 +146,7 @@ export function Budgets() {
       <DataFeedback error={budgetError || debtError || transactionError} mutationError={budgetMutationError || debtMutationError || actionError} onRetry={() => { if (budgetError) refetchBudgets(); if (debtError) refetchDebts(); if (transactionError) refetchTransactions(); }} />
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div><h1 className="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2"><Wallet className="w-7 h-7 text-indigo-600" /> Ngân sách & Quản lý Nợ</h1></div>
-        <button onClick={() => { if (activeTab === 'budgets') { resetBudgetForm(); setShowBudgetModal(true); } else { resetDebtForm(); setShowDebtModal(true); } }} className="flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white px-5 py-2.5 rounded-xl font-medium"><Plus className="w-5 h-5" /> {activeTab === 'budgets' ? 'Thêm ngân sách' : 'Thêm khoản nợ'}</button>
+        <button onClick={() => { setActionError(null); if (activeTab === 'budgets') { resetBudgetForm(); setShowBudgetModal(true); } else { resetDebtForm(); setShowDebtModal(true); } }} className="flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white px-5 py-2.5 rounded-xl font-medium"><Plus className="w-5 h-5" /> {activeTab === 'budgets' ? 'Thêm ngân sách' : 'Thêm khoản nợ'}</button>
       </div>
 
       <AiActionPanel actions={['finance_explain', 'finance_scenario']} title="AI cho ngân sách & nợ" description="Chọn dữ liệu để giải thích hoặc tính kịch bản. AI không tự sửa ngân sách, giao dịch hay thanh toán." optionLabel="Chọn ngân sách hoặc khoản nợ" options={[...budgetsWithCalculatedSpent.map(budget => ({ id: budget.id, label: `Ngân sách: ${budget.name}`, value: `Hạn mức ${budget.limit} ₫; đã chi ${budget.spent} ₫; chu kỳ ${budget.period}; từ ${budget.currentCycleStart} đến ${budget.currentCycleEnd}.`, actions: ['finance_explain'] as const })), ...debts.map(debt => ({ id: debt.id, label: `Khoản nợ: ${debt.person}`, value: `${debt.type === 'owe' ? 'Tôi nợ' : 'Người khác nợ tôi'}; tổng ${debt.amount} ₫; còn ${getDebtRemaining(debt)} ₫; hạn ${debt.dueDate || 'chưa có'}.`, actions: (debt.type === 'owe' ? ['finance_explain', 'finance_scenario'] : ['finance_explain']) as ('finance_explain' | 'finance_scenario')[], scenario: { kind: 'debt' as const, remaining: getDebtRemaining(debt), monthly: 0, deadline: debt.dueDate || undefined } }))].map(option => ({ ...option, actions: [...option.actions] }))} scenarioKind="debt" />
@@ -225,7 +227,7 @@ export function Budgets() {
                 <div className="flex flex-wrap items-center gap-2">
                   {!debt.completed && <button onClick={() => openPayment(debt)} className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl text-sm font-medium transition-colors whitespace-nowrap">Thanh toán</button>}
                   {(debt.completed || getDebtPaid(debt) > 0) && <button onClick={() => undoDebt(debt.id)} disabled={actionPending} className="px-4 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600 rounded-xl text-sm font-medium transition-colors whitespace-nowrap">Hoàn tác lần cuối</button>}
-                  <button onClick={() => handleEditDebt(debt)} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"><Edit2 className="w-5 h-5 text-gray-500" /></button>
+                  <button onClick={() => handleEditDebt(debt)} aria-label={`Sửa khoản nợ: ${debt.person}`} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"><Edit2 className="w-5 h-5 text-gray-500" /></button>
                   <button onClick={() => deleteDebt(debt.id)} disabled={actionPending} className="p-2 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"><Trash2 className="w-5 h-5 text-red-500" /></button>
                 </div>
               </div>

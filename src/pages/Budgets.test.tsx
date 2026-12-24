@@ -115,6 +115,18 @@ describe('budget and debt actions', () => {
     expect(screen.getByRole('button', { name: 'Xác nhận' })).toBeTruthy();
   });
 
+  it('clears a stale payment error when the edit modal opens', async () => {
+    harness.recordPayment.mockRejectedValueOnce(new Error('Số tiền không được vượt quá phần nợ còn lại.'));
+    window.history.replaceState({}, '', '/budgets?tab=debts'); render(<Budgets />);
+    fireEvent.click(screen.getByRole('button', { name: 'Thanh toán' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' })); });
+    expect(screen.getAllByText('Số tiền không được vượt quá phần nợ còn lại.').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sửa khoản nợ: An' }));
+    expect(screen.getByRole('heading', { name: 'Sửa khoản nợ' })).toBeTruthy();
+    expect(screen.queryByText('Số tiền không được vượt quá phần nợ còn lại.')).toBeNull();
+  });
+
   it('reloads the debt balance from the server after undoing the last payment', async () => {
     window.history.replaceState({}, '', '/budgets?tab=debts'); render(<Budgets />);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Hoàn tác lần cuối' })); });
