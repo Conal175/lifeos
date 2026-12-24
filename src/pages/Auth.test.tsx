@@ -20,6 +20,7 @@ describe('production authentication', () => {
   it('shows public product information and links to both legal pages without signing in', () => {
     renderAuth();
     expect(screen.getByRole('region', { name: 'Về Life OS' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Thông tin pháp lý' })).toBeTruthy();
     expect(screen.getByText(/Life OS giúp bạn quản lý công việc, lịch, tài chính cá nhân/)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Chính sách quyền riêng tư' }).getAttribute('href')).toBe('/privacy');
     expect(screen.getByRole('link', { name: 'Điều khoản sử dụng' }).getAttribute('href')).toBe('/terms');

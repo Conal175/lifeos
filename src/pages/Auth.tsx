@@ -163,10 +163,12 @@ export function Auth() {
         <section aria-labelledby="lifeos-public-info" className="mt-6 border-t border-gray-200 pt-4 text-center dark:border-gray-700">
           <h2 id="lifeos-public-info" className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Về Life OS</h2>
           <p className="text-xs leading-5 text-gray-600 dark:text-gray-300">Life OS giúp bạn quản lý công việc, lịch, tài chính cá nhân, mục tiêu, ghi chú và nhật ký. Bạn có thể kết nối Google Calendar để đồng bộ lịch khi muốn.</p>
-          <nav aria-label="Thông tin pháp lý" className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs font-semibold">
-            <a href="/privacy" className="text-indigo-600 hover:underline dark:text-indigo-400">Chính sách quyền riêng tư</a>
-            <a href="/terms" className="text-indigo-600 hover:underline dark:text-indigo-400">Điều khoản sử dụng</a>
-          </nav>
+          <div role="group" aria-label="Thông tin pháp lý">
+            <p className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs font-semibold">
+              <a href="/privacy" className="text-indigo-600 hover:underline dark:text-indigo-400">Chính sách quyền riêng tư</a>
+              <a href="/terms" className="text-indigo-600 hover:underline dark:text-indigo-400">Điều khoản sử dụng</a>
+            </p>
+          </div>
         </section>
       </div>
 

@@ -42,8 +42,8 @@ describe('public legal pages', () => {
     expect(publicContent?.querySelector('h1')?.textContent).toBe('Life OS');
     expect(publicContent?.querySelector('section[aria-labelledby="lifeos-public-info"] h2')?.textContent).toBe('Về Life OS');
     expect(publicContent?.textContent).toContain('Google Calendar');
-    expect(publicContent?.querySelector('a[href="/privacy"]')).toBeTruthy();
-    expect(publicContent?.querySelector('a[href="/terms"]')).toBeTruthy();
+    expect(publicContent?.querySelector('section p a[href="/privacy"]')).toBeTruthy();
+    expect(publicContent?.querySelector('section p a[href="/terms"]')).toBeTruthy();
   });
 
   it('maps both Vercel URLs to real static HTML before the SPA fallback', () => {
