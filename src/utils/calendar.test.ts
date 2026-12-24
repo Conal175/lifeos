@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { eventDayMinutes, eventTimeRange, getEventOccurrence } from './calendar';
+import { eventDayMinutes, eventTimeRange, getEventOccurrence, googleMapsUrl } from './calendar';
 
 const event = { startDate: '2026-12-21T23:00', endDate: '2026-12-23T01:00', recurring: null };
 
 describe('calendar', () => {
+  it('creates safe Google Maps links for addresses and preserves Maps links', () => {
+    expect(googleMapsUrl('  12 Nguyễn Trãi, Hà Nội  ')).toBe('https://www.google.com/maps/search/?api=1&query=12%20Nguy%E1%BB%85n%20Tr%C3%A3i%2C%20H%C3%A0%20N%E1%BB%99i');
+    expect(googleMapsUrl('21.0278,105.8342')).toBe('https://www.google.com/maps/search/?api=1&query=21.0278%2C105.8342');
+    expect(googleMapsUrl('geo:21.0278,105.8342?z=15')).toBe('https://www.google.com/maps/search/?api=1&query=21.0278%2C105.8342');
+    expect(googleMapsUrl('https://maps.app.goo.gl/abc')).toBe('https://maps.app.goo.gl/abc');
+    expect(googleMapsUrl('maps.google.com/?q=Hanoi')).toBe('https://maps.google.com/?q=Hanoi');
+    expect(googleMapsUrl('https://www.google.com/maps/place/Hanoi')).toBe('https://www.google.com/maps/place/Hanoi');
+    expect(googleMapsUrl('www.google.com.vn/maps/place/Hanoi')).toBe('https://www.google.com.vn/maps/place/Hanoi');
+    expect(googleMapsUrl('Hanoi: 12 Nguyễn Trãi')).toBe('https://www.google.com/maps/search/?api=1&query=Hanoi%3A%2012%20Nguy%E1%BB%85n%20Tr%C3%A3i');
+    expect(googleMapsUrl('')).toBeNull(); expect(googleMapsUrl(null)).toBeNull(); expect(googleMapsUrl('https://meet.google.com/abc')).toBeNull(); expect(googleMapsUrl('https://www.google.com/maps-evil')).toBeNull(); expect(googleMapsUrl('javascript:alert(1)')).toBeNull();
+  });
   it('shows multi-day events on each covered date', () => {
     expect(getEventOccurrence(event, '2026-12-20')).toBeNull();
     expect(getEventOccurrence(event, '2026-12-21')).toEqual({ start: '2026-12-21', end: '2026-12-23' });

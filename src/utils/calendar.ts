@@ -6,6 +6,27 @@ import { recurrenceDate } from '../../shared/google-calendar';
 const hasOffset = (value: string) => /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
 const clockPart = (value: string) => { const match = value.match(/^(\d{2}:\d{2})(?::(\d{2}))?/); return match ? `${match[1]}${match[2] && match[2] !== '00' ? `:${match[2]}` : ''}` : value.slice(0, 5); };
 
+export function googleMapsUrl(location?: string | null): string | null {
+  const value = location?.trim();
+  if (!value) return null;
+  if (/^geo:/i.test(value)) {
+    const coordinates = value.slice(4).split(/[;?]/)[0];
+    return coordinates ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(coordinates)}` : null;
+  }
+  const mapsHost = /^(?:(?:www\.)?google\.(?:com|com\.vn)\/maps(?:[/?#]|$)|maps\.google\.(?:com|com\.vn)(?:[/?#]|$)|maps\.app\.goo\.gl(?:[/?#]|$)|goo\.gl\/maps(?:[/?#]|$))/i;
+  const candidate = mapsHost.test(value) ? `https://${value}` : value;
+  if (/^(?:[a-z][a-z\d+.-]*:\/\/|(?:javascript|data|vbscript|file|ftp|mailto|tel|sms|about|blob|intent|https?):)/i.test(candidate)) {
+    try {
+      const url = new URL(candidate);
+      if (!['https:', 'http:'].includes(url.protocol)) return null;
+      const host = url.hostname.toLowerCase().replace(/^www\./, '');
+      const isMaps = host === 'maps.google.com' || host === 'maps.google.com.vn' || host === 'maps.app.goo.gl' || host === 'goo.gl' && /^\/maps(?:[/?#]|$)/.test(url.pathname) || (host === 'google.com' || host === 'google.com.vn') && /^\/maps(?:[/?#]|$)/.test(url.pathname);
+      return isMaps ? url.toString() : null;
+    } catch { return null; }
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(value)}`;
+}
+
 export function eventDate(value: string): string {
   return hasOffset(value) ? getLocalDateString(new Date(value)) : calendarDate(value);
 }

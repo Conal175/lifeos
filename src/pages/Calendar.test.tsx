@@ -13,7 +13,7 @@ vi.mock('../hooks/useData', () => ({ useTableData: (table: string) => ({ data: t
 vi.mock('../components/GoogleCalendarSync', () => ({ GoogleCalendarSync: ({ onStatusChange }: { onStatusChange?: (status: GoogleCalendarStatus | null) => void }) => { useEffect(() => { onStatusChange?.(googleStatus); }, [onStatusChange]); return null; } }));
 vi.mock('../lib/google-calendar', async importOriginal => ({ ...await importOriginal<object>(), updateGoogleCalendarEvent: vi.fn(), deleteGoogleCalendarEvent: vi.fn() }));
 
-afterEach(() => { cleanup(); addRecord.mockReset(); updateRecord.mockReset(); deleteRecord.mockReset(); refetchEvents.mockReset(); refetchTasks.mockReset(); vi.mocked(updateGoogleCalendarEvent).mockReset(); vi.mocked(deleteGoogleCalendarEvent).mockReset(); eventRows = []; currentUserId = 'user-1'; googleStatus = { configured: true, connected: true, canEdit: true }; delete (window as any).matchMedia; });
+afterEach(() => { cleanup(); addRecord.mockReset(); updateRecord.mockReset(); deleteRecord.mockReset(); refetchEvents.mockReset(); refetchTasks.mockReset(); vi.mocked(updateGoogleCalendarEvent).mockReset(); vi.mocked(deleteGoogleCalendarEvent).mockReset(); eventRows = []; currentUserId = 'user-1'; googleStatus = { configured: true, connected: true, canEdit: true }; window.localStorage.clear(); delete (window as any).matchMedia; });
 
 describe('Calendar form', () => {
   it('always exposes a Google connection shortcut beside the Calendar title', () => {
@@ -29,10 +29,29 @@ describe('Calendar form', () => {
       { id: 'point', title: 'Sự kiện tức thời', startDate: `${day}T21:55`, endDate: `${day}T21:55`, color: '#4285f4', googleEventId: 'point', googleRecurringEventId: 'series' },
     ];
     render(<CalendarPage />); fireEvent.click(screen.getByRole('button', { name: 'Ngày' }));
-    expect(screen.getByRole('button', { name: `Thêm sự kiện ${format(todayDate(), 'dd/MM')} lúc 00:00` })).toBeTruthy();
+    expect(screen.getByRole('button', { name: `Thêm sự kiện ${format(todayDate(), 'dd/MM')} lúc 00:00` }).style.height).toBe('48px');
     expect(screen.getAllByText('Sự kiện sáng sớm')[0].closest('[title]')?.getAttribute('title')).toContain('Lịch chính');
     const point = screen.getAllByText('Sự kiện tức thời')[0]; expect(point.closest('[style]')?.getAttribute('style')).toContain('height: 20px'); expect(point.parentElement?.querySelector('svg')).toBeTruthy();
     fireEvent.click(point); const dialog = screen.getByRole('dialog', { name: 'Sự kiện Google Calendar' }); expect(within(dialog).getByText(/21:55/)).toBeTruthy(); expect(within(dialog).getByText('Sự kiện lặp trên Google')).toBeTruthy();
+  });
+
+  it('shows a Maps pin beside the location field and saves the address for a local event', async () => {
+    addRecord.mockResolvedValue(true); render(<CalendarPage />); fireEvent.click(screen.getByRole('button', { name: 'Sự kiện' }));
+    const field = screen.getByRole('textbox', { name: 'Địa điểm' }); expect(field.closest('details')).toBeNull(); expect(screen.queryByRole('link', { name: 'Mở Google Maps' })).toBeNull();
+    fireEvent.change(field, { target: { value: '  12 Nguyễn Trãi, Hà Nội  ' } }); const link = screen.getByRole('link', { name: 'Mở Google Maps' }); expect(link.getAttribute('href')).toContain('query=12%20Nguy%E1%BB%85n%20Tr%C3%A3i%2C%20H%C3%A0%20N%E1%BB%99i'); expect(link.getAttribute('target')).toBe('_blank'); expect(link.getAttribute('rel')).toContain('noopener');
+    fireEvent.change(screen.getByLabelText('Tiêu đề sự kiện'), { target: { value: 'Họp' } }); fireEvent.click(screen.getByRole('button', { name: 'Lưu sự kiện' })); await waitFor(() => expect(addRecord).toHaveBeenCalledWith(expect.objectContaining({ title: 'Họp', location: '12 Nguyễn Trãi, Hà Nội' })));
+  });
+
+  it('shows map pins on calendar events and a Maps link in Google details without opening the event when the pin is clicked', () => {
+    const day = format(todayDate(), 'yyyy-MM-dd'); eventRows = [{ id: 'google', title: 'Họp Google', startDate: `${day}T10:00`, endDate: `${day}T11:00`, color: '#4285f4', googleEventId: 'g1', location: 'Hà Nội' }];
+    render(<CalendarPage />); const pin = screen.getByRole('link', { name: 'Mở Google Maps: Hà Nội' }); pin.addEventListener('click', event => event.preventDefault()); fireEvent.click(pin); expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Ngày' })); expect(screen.getAllByRole('link', { name: 'Mở Google Maps: Hà Nội' }).length).toBeGreaterThan(0); fireEvent.click(screen.getAllByText('Họp Google')[0]); const dialog = screen.getByRole('dialog', { name: 'Sự kiện Google Calendar' }); expect(within(dialog).getByRole('link', { name: 'Mở Google Maps' }).getAttribute('href')).toContain('query=H%C3%A0%20N%E1%BB%99i');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng sự kiện Google' })); fireEvent.click(screen.getByRole('button', { name: 'Tháng' })); expect(screen.getByRole('link', { name: 'Mở Google Maps: Hà Nội' })).toBeTruthy();
+  });
+
+  it('clears a local event location when it is removed', async () => {
+    const day = format(todayDate(), 'yyyy-MM-dd'); eventRows = [{ id: 'local', title: 'Họp cũ', startDate: `${day}T10:00`, endDate: `${day}T11:00`, color: '#6366f1', location: 'Hà Nội' }]; updateRecord.mockResolvedValue(true);
+    render(<CalendarPage />); fireEvent.click(screen.getAllByText('Họp cũ')[0]); const field = screen.getByRole('textbox', { name: 'Địa điểm' }); expect((field as HTMLInputElement).value).toBe('Hà Nội'); fireEvent.change(field, { target: { value: '' } }); expect(screen.queryByRole('link', { name: 'Mở Google Maps' })).toBeNull(); fireEvent.click(screen.getByRole('button', { name: 'Cập nhật' })); await waitFor(() => expect(updateRecord).toHaveBeenCalledWith({ id: 'local', data: expect.objectContaining({ location: '' }) }));
   });
 
   it('allows editing a zero-duration Google event without resubmitting its schedule', async () => {
