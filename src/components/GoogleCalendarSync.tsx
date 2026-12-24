@@ -11,6 +11,8 @@ const primaryClass = 'inline-flex items-center justify-center gap-2 rounded-lg b
 function clearCallback() { const url = new URL(window.location.href); url.searchParams.delete('google_callback'); url.searchParams.delete('google_error'); window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`); }
 const preferenceKey = (userId?: string) => userId ? `lifeos:google-calendar-sync:collapsed:${userId}` : '';
 function readCollapsed(userId?: string) { try { return Boolean(userId && window.localStorage.getItem(preferenceKey(userId)) === 'true'); } catch { return false; } }
+// Survives SPA route remounts, but resets when the browser opens a new document.
+const openedUsers = new Set<string>();
 
 export function GoogleCalendarSync({ userId, onSynced, onStatusChange }: Props) {
   const [status, setStatus] = useState<GoogleCalendarStatus | null>(null);
@@ -41,8 +43,10 @@ export function GoogleCalendarSync({ userId, onSynced, onStatusChange }: Props) 
     } catch (reason) { if (isCurrent()) setError(getErrorMessage(reason) || 'Không thể đồng bộ Google Calendar. Vui lòng thử lại.'); }
     finally { syncInFlight.current = false; if (isCurrent()) setBusy(null); }
   };
-  const syncRef = useRef(sync); syncRef.current = sync;
-  useEffect(() => { if (!status?.connected || !status.configured) return; const refresh = () => { if (document.visibilityState !== 'hidden') void syncRef.current(true); }; const timer = window.setInterval(refresh, 60_000); window.addEventListener('focus', refresh); return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); }; }, [status?.connected, status?.configured, userId]);
+  const syncOnOpen = (fromOAuth = false) => {
+    if (!userId || (!fromOAuth && openedUsers.has(userId))) return;
+    openedUsers.add(userId); return sync(true);
+  };
 
   useEffect(() => {
     active.current = true;
@@ -55,12 +59,12 @@ export function GoogleCalendarSync({ userId, onSynced, onStatusChange }: Props) 
       if (callbackError) { clearCallback(); setError(callbackError === 'denied' ? 'Bạn đã hủy kết nối Google Calendar. Có thể thử lại bất kỳ lúc nào.' : 'Phiên kết nối Google không hợp lệ hoặc đã hết hạn. Hãy kết nối lại.'); }
       if (callback) {
         clearCallback(); setBusy('complete');
-        try { const result = await completeGoogleCalendar(); if (!isCurrent()) return; setStatus(result); setNotice('Đã kết nối Google Calendar cho tài khoản Life OS này.'); await sync(true); return; }
+        try { const result = await completeGoogleCalendar(); if (!isCurrent()) return; setStatus(result); if (result.connected) setNotice('Đã kết nối Google Calendar cho tài khoản Life OS này.'); if (result.connected && result.configured) await syncOnOpen(true); else setBusy(null); return; }
         catch (reason) { if (isCurrent()) setError(getErrorMessage(reason) || 'Không thể hoàn tất kết nối Google Calendar.'); }
       }
       try {
         const result = await getGoogleCalendarStatus(); if (!isCurrent()) return; setStatus(result); setBusy(null);
-        if (result.connected && result.configured && !callback) await sync(true);
+        if (result.connected && result.configured && !callback) await syncOnOpen();
       } catch (reason) { if (isCurrent()) { setError(previous => previous || getErrorMessage(reason) || 'Không thể kiểm tra kết nối Google Calendar.'); setBusy(null); } }
     };
     void load();
@@ -83,7 +87,7 @@ export function GoogleCalendarSync({ userId, onSynced, onStatusChange }: Props) 
   const summary = busy === 'sync' ? 'Đang đồng bộ…' : error ? 'Không thể đồng bộ. Mở rộng để xem chi tiết.' : warning ? 'Có cảnh báo đồng bộ. Mở rộng để xem chi tiết.' : notice || (busy === 'status' ? 'Đang kiểm tra kết nối…' : busy === 'complete' ? 'Đang hoàn tất kết nối Google…' : status?.connected ? `Đã kết nối${status.calendars?.length ? ` · ${status.calendars.length} lịch` : ''}` : status ? 'Chưa kết nối' : '');
 
   return <section id="google-calendar-sync" aria-label="Đồng bộ Google Calendar" className="lifeos-panel scroll-mt-24 space-y-3 p-4 sm:p-5">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><h2 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white"><CalendarDays className="h-4 w-4 text-indigo-500" /> Google Calendar <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">Google ↔ Life OS</span></h2>{!collapsed && <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Mỗi tài khoản Life OS kết nối Google riêng. Đồng bộ tất cả lịch có quyền truy cập; mặc định {GOOGLE_CALENDAR_PAST_DAYS} ngày trước–{GOOGLE_CALENDAR_FUTURE_DAYS} ngày tới. Tạo, sửa và xóa từ web được gửi trực tiếp lên Google; lịch tự kiểm tra mỗi phút khi mở.</p>}{collapsed && summary && <p aria-live="polite" className={`mt-1 text-xs leading-5 ${error ? 'text-red-600 dark:text-red-300' : warning ? 'text-amber-700 dark:text-amber-300' : 'text-slate-500 dark:text-slate-400'}`}>{summary}</p>}</div><button type="button" data-google-toggle="true" aria-expanded={!collapsed} aria-controls="google-calendar-sync-content" onClick={toggleCollapsed} className={`${buttonClass} min-h-9 shrink-0`}>{collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}{collapsed ? 'Mở rộng' : 'Thu gọn'}</button></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><h2 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white"><CalendarDays className="h-4 w-4 text-indigo-500" /> Google Calendar <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">Google ↔ Life OS</span></h2>{!collapsed && <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Mỗi tài khoản Life OS kết nối Google riêng. Đồng bộ tất cả lịch có quyền truy cập; mặc định {GOOGLE_CALENDAR_PAST_DAYS} ngày trước–{GOOGLE_CALENDAR_FUTURE_DAYS} ngày tới. Tạo, sửa và xóa từ web được gửi trực tiếp lên Google; lịch tự đồng bộ khi mở trang Lịch. Bấm “Đồng bộ ngay” để cập nhật thủ công; không tự đồng bộ khi chuyển tab hay trang.</p>}{collapsed && summary && <p aria-live="polite" className={`mt-1 text-xs leading-5 ${error ? 'text-red-600 dark:text-red-300' : warning ? 'text-amber-700 dark:text-amber-300' : 'text-slate-500 dark:text-slate-400'}`}>{summary}</p>}</div><button type="button" data-google-toggle="true" aria-expanded={!collapsed} aria-controls="google-calendar-sync-content" onClick={toggleCollapsed} className={`${buttonClass} min-h-9 shrink-0`}>{collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}{collapsed ? 'Mở rộng' : 'Thu gọn'}</button></div>
     <div id="google-calendar-sync-content" hidden={collapsed} className="space-y-3">{!collapsed && <>
     {status?.connected && <div className="text-xs leading-5 text-slate-600 dark:text-slate-300"><div className="flex flex-wrap items-center gap-2"><p className="min-w-0 break-all font-semibold">{status.googleEmail || status.calendarName || 'Tài khoản Google'}</p><span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5" /> Đã kết nối</span></div>{status.calendarName && status.calendarName !== status.googleEmail && <p className="break-words">{status.calendarName}</p>}{status.lastSyncedAt && <p>Đồng bộ gần nhất: {new Date(status.lastSyncedAt).toLocaleString('vi-VN')}</p>}</div>}
     {status?.connected && status.canEdit === true && <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">Đã cấp quyền sửa sự kiện Google. Tạo, sửa và xóa được đồng bộ hai chiều.</p>}
