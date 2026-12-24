@@ -6,7 +6,7 @@ import { completeGoogleCalendar, connectGoogleCalendar, disconnectGoogleCalendar
 
 vi.mock('../lib/google-calendar', () => ({ getGoogleCalendarStatus: vi.fn(), connectGoogleCalendar: vi.fn(), completeGoogleCalendar: vi.fn(), syncGoogleCalendar: vi.fn(), disconnectGoogleCalendar: vi.fn() }));
 
-beforeEach(() => { vi.resetAllMocks(); window.history.replaceState({}, '', '/calendar'); });
+beforeEach(() => { vi.resetAllMocks(); window.localStorage.clear(); window.history.replaceState({}, '', '/calendar'); });
 afterEach(cleanup);
 
 describe('Google Calendar account connection', () => {
@@ -64,5 +64,23 @@ describe('Google Calendar account connection', () => {
     vi.mocked(getGoogleCalendarStatus).mockRejectedValueOnce(new Error('Mạng tạm thời')).mockResolvedValue({ configured: true, connected: true, canEdit: true, googleEmail: 'lan@example.test' }); vi.mocked(syncGoogleCalendar).mockRejectedValue(new Error('Google yêu cầu kết nối lại'));
     render(<GoogleCalendarSync userId="user-1" />); expect(await screen.findByText('Mạng tạm thời')).toBeTruthy(); fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
     expect(await screen.findByText('Google yêu cầu kết nối lại')).toBeTruthy(); expect(screen.getByText('lan@example.test')).toBeTruthy(); expect(screen.getByRole('button', { name: 'Cấp quyền quản lý lịch' })).toBeTruthy();
+  });
+
+  it('collapses and expands accessibly, remembers the preference per user and continues syncing', async () => {
+    let finish!: (value: any) => void;
+    vi.mocked(getGoogleCalendarStatus).mockResolvedValue({ configured: true, connected: true, canEdit: true, canManage: true, googleEmail: 'lan@example.test', calendars: [{ id: 'primary', summary: 'Lịch chính' }] });
+    vi.mocked(syncGoogleCalendar).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const onSynced = vi.fn(); const view = render(<GoogleCalendarSync userId="user-1" onSynced={onSynced} />);
+    await screen.findByText('lan@example.test'); await screen.findByRole('button', { name: 'Đang đồng bộ…' });
+    const toggle = screen.getByRole('button', { name: 'Thu gọn' }); expect(toggle.getAttribute('aria-expanded')).toBe('true'); expect(toggle.getAttribute('aria-controls')).toBe('google-calendar-sync-content');
+    fireEvent.click(toggle); expect(screen.getByRole('button', { name: 'Mở rộng' }).getAttribute('aria-expanded')).toBe('false'); expect(document.getElementById('google-calendar-sync-content')?.hidden).toBe(true); expect(screen.getByText('Đang đồng bộ…')).toBeTruthy();
+    finish({ configured: true, connected: true, canEdit: true, canManage: true, googleEmail: 'lan@example.test', synced: 3, removed: 0, calendarsSynced: 1 }); await waitFor(() => expect(onSynced).toHaveBeenCalledOnce()); expect(screen.getByText(/Đã đồng bộ 3 sự kiện từ 1 lịch/)).toBeTruthy();
+    view.unmount(); const again = render(<GoogleCalendarSync userId="user-1" />); expect(screen.getByRole('button', { name: 'Mở rộng' }).getAttribute('aria-expanded')).toBe('false'); again.unmount();
+    render(<GoogleCalendarSync userId="user-2" />); expect(screen.getByRole('button', { name: 'Thu gọn' }).getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('surfaces errors in the collapsed header and keeps the expanded action available', async () => {
+    vi.mocked(getGoogleCalendarStatus).mockResolvedValue({ configured: true, connected: true, canEdit: true, canManage: true }); vi.mocked(syncGoogleCalendar).mockRejectedValue(new Error('Mạng tạm thời'));
+    render(<GoogleCalendarSync userId="user-1" />); expect(await screen.findByText('Mạng tạm thời')).toBeTruthy(); fireEvent.click(screen.getByRole('button', { name: 'Thu gọn' })); expect(screen.getByText('Không thể đồng bộ. Mở rộng để xem chi tiết.')).toBeTruthy(); expect(screen.queryByText('Mạng tạm thời')).toBeNull(); fireEvent.click(screen.getByRole('button', { name: 'Mở rộng' })); expect(screen.getByText('Mạng tạm thời')).toBeTruthy();
   });
 });

@@ -35,6 +35,12 @@ describe('calendar', () => {
     expect(getEventOccurrence(recurring, '2026-12-29')).toBeNull();
     expect(getEventOccurrence(recurring, '2026-12-30')).toBeNull();
   });
+  it('retains subminute precision and represents exact point events without hiding them', () => {
+    const point = { startDate: '2026-12-21T21:55', endDate: '2026-12-21T21:55', recurring: null };
+    const seconds = { startDate: '2026-12-21T21:55:10', endDate: '2026-12-21T21:55:40', recurring: null };
+    expect(eventDayMinutes(point, '2026-12-21')).toEqual({ start: 1315, end: 1315 }); expect(eventTimeRange(point, '2026-12-21')).toBe('21:55');
+    expect(eventDayMinutes(seconds, '2026-12-21')).toEqual({ start: 1315 + 10 / 60, end: 1315 + 40 / 60 }); expect(eventTimeRange(seconds, '2026-12-21')).toBe('21:55:10 - 21:55:40');
+  });
   it('clamps monthly recurrences without drifting the original anchor', () => {
     const recurring = { startDate: '2026-01-31T09:00', endDate: '2026-01-31T10:00', recurring: 'monthly' };
     expect(getEventOccurrence(recurring, '2026-02-28')).not.toBeNull();

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CalendarPage } from './Calendar';
 import { format } from 'date-fns';
@@ -21,6 +21,24 @@ describe('Calendar form', () => {
     const shortcut = screen.getByRole('button', { name: 'Kết nối / đồng bộ Google' });
     expect(shortcut.getAttribute('aria-controls')).toBe('google-calendar-sync');
     fireEvent.click(shortcut);
+  });
+
+  it('renders early-morning and zero-duration Google events and identifies recurring instances', () => {
+    const day = format(todayDate(), 'yyyy-MM-dd'); eventRows = [
+      { id: 'early', title: 'Sự kiện sáng sớm', startDate: `${day}T00:00`, endDate: `${day}T03:30`, color: '#4285f4', googleEventId: 'early', googleCalendarName: 'Lịch chính' },
+      { id: 'point', title: 'Sự kiện tức thời', startDate: `${day}T21:55`, endDate: `${day}T21:55`, color: '#4285f4', googleEventId: 'point', googleRecurringEventId: 'series' },
+    ];
+    render(<CalendarPage />); fireEvent.click(screen.getByRole('button', { name: 'Ngày' }));
+    expect(screen.getByRole('button', { name: `Thêm sự kiện ${format(todayDate(), 'dd/MM')} lúc 00:00` })).toBeTruthy();
+    expect(screen.getAllByText('Sự kiện sáng sớm')[0].closest('[title]')?.getAttribute('title')).toContain('Lịch chính');
+    const point = screen.getAllByText('Sự kiện tức thời')[0]; expect(point.closest('[style]')?.getAttribute('style')).toContain('height: 20px'); expect(point.parentElement?.querySelector('svg')).toBeTruthy();
+    fireEvent.click(point); const dialog = screen.getByRole('dialog', { name: 'Sự kiện Google Calendar' }); expect(within(dialog).getByText(/21:55/)).toBeTruthy(); expect(within(dialog).getByText('Sự kiện lặp trên Google')).toBeTruthy();
+  });
+
+  it('allows editing a zero-duration Google event without resubmitting its schedule', async () => {
+    const day = format(todayDate(), 'yyyy-MM-dd'); eventRows = [{ id: 'point', title: 'Điểm mốc', startDate: `${day}T21:55`, endDate: `${day}T21:55`, color: '#4285f4', googleEventId: 'point', googleReadOnly: true }]; vi.mocked(updateGoogleCalendarEvent).mockResolvedValue({ configured: true, connected: true, updated: true });
+    render(<CalendarPage />); fireEvent.click(screen.getByRole('button', { name: 'Ngày' })); fireEvent.click(screen.getAllByText('Điểm mốc')[0]); fireEvent.click(screen.getByRole('button', { name: 'Sửa sự kiện' })); fireEvent.change(screen.getByLabelText('Tiêu đề sự kiện'), { target: { value: 'Điểm mốc mới' } }); fireEvent.click(screen.getByRole('button', { name: 'Cập nhật' }));
+    await waitFor(() => expect(updateGoogleCalendarEvent).toHaveBeenCalledWith({ eventId: 'point', title: 'Điểm mốc mới' }));
   });
 
   it('defaults to day on mobile and creates from a single blank-slot tap', () => {

@@ -4,6 +4,7 @@ import { calendarDate, getLocalDateString, getLocalTimeString, parseLocalDate } 
 import { recurrenceDate } from '../../shared/google-calendar';
 
 const hasOffset = (value: string) => /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+const clockPart = (value: string) => { const match = value.match(/^(\d{2}:\d{2})(?::(\d{2}))?/); return match ? `${match[1]}${match[2] && match[2] !== '00' ? `:${match[2]}` : ''}` : value.slice(0, 5); };
 
 export function eventDate(value: string): string {
   return hasOffset(value) ? getLocalDateString(new Date(value)) : calendarDate(value);
@@ -11,7 +12,7 @@ export function eventDate(value: string): string {
 
 export function eventTime(value: string | undefined, fallback: string): string {
   if (!value?.includes('T')) return fallback;
-  return hasOffset(value) ? getLocalTimeString(new Date(value)).slice(0, 5) : value.split('T')[1].slice(0, 5);
+  return clockPart(hasOffset(value) ? getLocalTimeString(new Date(value)) : value.split('T')[1]);
 }
 
 export function getEventOccurrence(event: Pick<Event, 'startDate' | 'endDate' | 'recurring' | 'googleEventId'>, target: string | Date): { start: string; end: string } | null {
@@ -53,9 +54,9 @@ export function eventDayMinutes(event: Pick<Event, 'startDate' | 'endDate' | 're
   if (!event.startDate.includes('T') && !('isTask' in event && event.isTask)) return { start: 0, end: 1440 };
   const startPart = eventTime(event.startDate, '08:00');
   const endPart = event.endDate?.includes('T') ? eventTime(event.endDate, '') : '';
-  const toMinutes = (time: string) => { const [hour, minute] = time.split(':').map(Number); return hour * 60 + (minute || 0); };
+  const toMinutes = (time: string) => { const [hour, minute, second] = time.split(':').map(Number); return hour * 60 + (minute || 0) + (second || 0) / 60; };
   const start = day === occurrence.start ? toMinutes(startPart) : 0;
-  const end = day === occurrence.end ? endPart ? toMinutes(endPart) : start + 60 : 1440;
+  const end = day === occurrence.end ? endPart ? toMinutes(endPart) : Math.min(start + 60, 1440) : 1440;
   return { start, end: Math.max(start, end) };
 }
 
@@ -63,6 +64,6 @@ export function eventTimeRange(event: Pick<Event, 'startDate' | 'endDate' | 'rec
   if (!event.startDate.includes('T') && !('isTask' in event && event.isTask)) return 'Cả ngày';
   const minutes = eventDayMinutes(event, target);
   if (!minutes) return '';
-  const clock = (value: number) => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
-  return `${clock(minutes.start)} - ${clock(minutes.end)}`;
+  const clock = (value: number) => { const seconds = Math.round(value * 60); return `${String(Math.floor(seconds / 3600)).padStart(2, '0')}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}${seconds % 60 ? `:${String(seconds % 60).padStart(2, '0')}` : ''}`; };
+  return minutes.start === minutes.end ? clock(minutes.start) : `${clock(minutes.start)} - ${clock(minutes.end)}`;
 }

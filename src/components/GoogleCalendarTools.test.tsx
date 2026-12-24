@@ -16,6 +16,13 @@ describe('Google Calendar tools', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tìm trên Google' })); await screen.findByText('Tìm thấy'); fireEvent.click(screen.getByRole('button', { name: 'Mở trong Life OS' })); expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: 'remote' }));
   });
 
+  it('explains duplicate holiday feeds without hiding either calendar automatically', () => {
+    const calendars = [{ id: 'en.vietnamese#holiday@group.v.calendar.google.com', summary: 'Holidays in Vietnam' }, { id: 'vi.vietnamese#holiday@group.v.calendar.google.com', summary: 'Ngày lễ ở Việt Nam' }];
+    const view = render(<GoogleCalendarTools status={{ ...status, calendars }} hidden={[]} onHidden={vi.fn()} search="" onSearch={vi.fn()} onStatus={vi.fn()} onRefresh={vi.fn()} />);
+    expect(screen.getByText(/Bạn đang bật nhiều lịch ngày lễ/)).toBeTruthy(); expect((screen.getByRole('checkbox', { name: 'Holidays in Vietnam' }) as HTMLInputElement).checked).toBe(true); expect((screen.getByRole('checkbox', { name: 'Ngày lễ ở Việt Nam' }) as HTMLInputElement).checked).toBe(true);
+    view.rerender(<GoogleCalendarTools status={{ ...status, calendars }} hidden={[calendars[0].id]} onHidden={vi.fn()} search="" onSearch={vi.fn()} onStatus={vi.fn()} onRefresh={vi.fn()} />); expect(screen.queryByText(/Bạn đang bật nhiều lịch ngày lễ/)).toBeNull();
+  });
+
   it('requests full history without changing local filters', async () => {
     vi.mocked(syncGoogleCalendar).mockResolvedValue({ ...status, synced: 4, removed: 0, calendarsSynced: 2 }); const refresh = vi.fn(); render(<GoogleCalendarTools status={status} hidden={[]} onHidden={vi.fn()} search="" onSearch={vi.fn()} onStatus={vi.fn()} onRefresh={refresh} />); fireEvent.click(screen.getByRole('button', { name: 'Đồng bộ toàn bộ lịch sử' })); await waitFor(() => expect(syncGoogleCalendar).toHaveBeenCalledWith({ full: true })); expect(refresh).toHaveBeenCalledOnce();
   });

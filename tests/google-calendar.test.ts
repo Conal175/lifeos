@@ -139,6 +139,34 @@ describe('Google Calendar per-account integration', () => {
     expect(googleCalendarEventId(userA, 'calendar', 'same')).not.toBe(googleCalendarEventId(userB, 'calendar', 'same'));
   });
 
+  it('maps timed events from any calendar to Vietnam and preserves source and subminute data', () => {
+    const event = mapGoogleCalendarEvent(userA, 'utc', { id: 'utc', start: { dateTime: '2026-12-20T17:30:10Z', timeZone: 'UTC' }, end: { dateTime: '2026-12-20T17:30:40Z', timeZone: 'UTC' } }, 'Asia/Ho_Chi_Minh', { id: 'utc', summary: 'UTC', timeZone: 'UTC' });
+    expect(event).toMatchObject({ date: '2026-12-21', end_date: '2026-12-21', start_time: '00:30:10', end_time: '00:30:40', google_data: { timeZone: 'UTC', endTimeZone: 'UTC' } });
+    const floating = mapGoogleCalendarEvent(userA, 'utc', { id: 'floating', start: { dateTime: '2026-12-20T17:30:00', timeZone: 'UTC' }, end: { dateTime: '2026-12-20T18:30:00', timeZone: 'UTC' } }, 'Asia/Ho_Chi_Minh');
+    expect(floating).toMatchObject({ date: '2026-12-21', start_time: '00:30', end_time: '01:30' });
+  });
+
+  it('keeps UTC calendar imports and edits aligned with Vietnam wall time', async () => {
+    const data = fake(); data.calendars.get(userA)!.push({ id: 'utc', summary: 'UTC', accessRole: 'owner', timeZone: 'UTC' }); data.googleEvents.set(`${userA}:utc`, [{ id: 'utc-event', summary: 'UTC event', start: { dateTime: '2026-12-21T02:00:00Z', timeZone: 'UTC' }, end: { dateTime: '2026-12-21T03:00:00Z', timeZone: 'UTC' } }]); await connected(data);
+    await processGoogleCalendarRequest({ method: 'POST', headers: auth(), body: { action: 'sync' } }, env, data.fetcher);
+    expect(data.events.get(googleCalendarEventId(userA, 'utc', 'utc-event'))).toMatchObject({ date: '2026-12-21', start_time: '09:00', end_time: '10:00' });
+    const updated = await processGoogleCalendarRequest({ method: 'POST', headers: auth(), body: { action: 'update_event', calendarId: 'utc', eventId: 'utc-event', startDate: '2026-12-21', endDate: '2026-12-21', startTime: '10:00', endTime: '11:00' } }, env, data.fetcher);
+    expect(updated.status).toBe(200); expect(data.calls.find(call => call.method === 'PATCH' && call.url.includes('/calendars/utc/'))!.body).toEqual({ start: { dateTime: '2026-12-21T03:00:00+00:00', timeZone: 'UTC' }, end: { dateTime: '2026-12-21T04:00:00+00:00', timeZone: 'UTC' } });
+    const created = await processGoogleCalendarRequest({ method: 'POST', headers: auth(), body: { action: 'create_event', calendarId: 'utc', title: 'Tạo', startDate: '2026-12-21', endDate: '2026-12-21', startTime: '09:00', endTime: '10:00' } }, env, data.fetcher);
+    expect(created.status).toBe(200); expect(data.calls.find(call => call.method === 'POST' && call.url.includes('/calendars/utc/'))!.body).toMatchObject({ start: { dateTime: '2026-12-21T02:00:00+00:00', timeZone: 'UTC' }, end: { dateTime: '2026-12-21T03:00:00+00:00', timeZone: 'UTC' } });
+  });
+
+  it('preserves daylight-saving offsets when writing a Vietnam wall time to a source calendar', async () => {
+    const data = fake(); data.calendars.get(userA)!.push({ id: 'ny', summary: 'New York', accessRole: 'owner', timeZone: 'America/New_York' }); data.googleEvents.set(`${userA}:ny`, [{ id: 'summer', start: { dateTime: '2026-07-21T02:00:00Z', timeZone: 'America/New_York' }, end: { dateTime: '2026-07-21T03:00:00Z', timeZone: 'America/New_York' } }, { id: 'winter', start: { dateTime: '2026-12-21T02:00:00Z', timeZone: 'America/New_York' }, end: { dateTime: '2026-12-21T03:00:00Z', timeZone: 'America/New_York' } }]); await connected(data);
+    const summer = await processGoogleCalendarRequest({ method: 'POST', headers: auth(), body: { action: 'update_event', calendarId: 'ny', eventId: 'summer', startDate: '2026-07-21', endDate: '2026-07-21', startTime: '10:00', endTime: '11:00' } }, env, data.fetcher); expect(summer.status).toBe(200); expect(data.calls.find(call => call.method === 'PATCH' && call.url.includes('/events/summer'))!.body).toEqual({ start: { dateTime: '2026-07-20T23:00:00-04:00', timeZone: 'America/New_York' }, end: { dateTime: '2026-07-21T00:00:00-04:00', timeZone: 'America/New_York' } });
+    const winter = await processGoogleCalendarRequest({ method: 'POST', headers: auth(), body: { action: 'update_event', calendarId: 'ny', eventId: 'winter', startDate: '2026-12-21', endDate: '2026-12-21', startTime: '09:00', endTime: '10:00' } }, env, data.fetcher); expect(winter.status).toBe(200); expect(data.calls.find(call => call.method === 'PATCH' && call.url.includes('/events/winter'))!.body).toEqual({ start: { dateTime: '2026-12-20T21:00:00-05:00', timeZone: 'America/New_York' }, end: { dateTime: '2026-12-20T22:00:00-05:00', timeZone: 'America/New_York' } });
+  });
+
+  it('preserves useful description links and decodes HTML entities without rendering markup', () => {
+    const event = mapGoogleCalendarEvent(userA, 'calendar', { id: 'rich', description: '<p>Xin ch&#224;o &amp; h&#x1eb9;n gặp</p><a href="https://example.test/doc?a=1&amp;b=2">Tài liệu</a><br><a href="https://example.test">https://example.test</a>', start: { date: '2026-12-21' } });
+    expect(event?.description).toBe('Xin chào & hẹn gặp\nTài liệu (https://example.test/doc?a=1&b=2)\nhttps://example.test');
+  });
+
   it('treats old grants as read-only and upgrades only after explicit reauthorization', async () => {
     const data = fake(); await connected(data); data.connections.get(userA)!.granted_scopes = null;
     expect((await processGoogleCalendarRequest({ method: 'GET', headers: auth() }, env, data.fetcher)).body?.canEdit).toBe(false);
