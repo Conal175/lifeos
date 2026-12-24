@@ -15,6 +15,7 @@ export function GoogleCalendarSync({ userId, onSynced, onStatusChange }: Props) 
   const [busy, setBusy] = useState<'status' | 'connect' | 'complete' | 'sync' | 'disconnect' | null>('status');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [statusAttempt, setStatusAttempt] = useState(0);
   const active = useRef(true);
@@ -28,10 +29,10 @@ export function GoogleCalendarSync({ userId, onSynced, onStatusChange }: Props) 
 
   const sync = async (automatic = false) => {
     if (!userId || syncInFlight.current) return;
-    syncInFlight.current = true; setBusy('sync'); if (!automatic) { setError(''); setNotice(''); }
+    syncInFlight.current = true; setBusy('sync'); if (!automatic) { setError(''); setNotice(''); setWarnings([]); }
     try {
       const result = await syncGoogleCalendar(); if (!isCurrent()) return;
-      setStatus(result); try { await synced.current?.(); } catch { /* The Google sync itself succeeded. */ } if (isCurrent()) setNotice(`Đã đồng bộ ${result.synced} sự kiện${result.calendarsSynced ? ` từ ${result.calendarsSynced} lịch` : ''}${result.removed ? `; gỡ ${result.removed} sự kiện cũ` : ''}.${result.warnings?.length ? ` ${result.warnings.join(' ')}` : ''}`);
+      setStatus(result); setWarnings(result.warnings || []); try { await synced.current?.(); } catch { /* The Google sync itself succeeded. */ } if (isCurrent()) setNotice(`Đã đồng bộ ${result.synced} sự kiện${result.calendarsSynced ? ` từ ${result.calendarsSynced} lịch` : ''}${result.removed ? `; gỡ ${result.removed} sự kiện cũ` : ''}.`);
     } catch (reason) { if (isCurrent()) setError(getErrorMessage(reason) || 'Không thể đồng bộ Google Calendar. Vui lòng thử lại.'); }
     finally { syncInFlight.current = false; if (isCurrent()) setBusy(null); }
   };
@@ -40,11 +41,11 @@ export function GoogleCalendarSync({ userId, onSynced, onStatusChange }: Props) 
 
   useEffect(() => {
     active.current = true;
-    if (!userId) { initialRun.current = null; setBusy(null); setStatus(null); setError(''); setNotice(''); return () => { active.current = false; }; }
+    if (!userId) { initialRun.current = null; setBusy(null); setStatus(null); setError(''); setNotice(''); setWarnings([]); return () => { active.current = false; }; }
     if (initialRun.current === userId) return () => { active.current = false; };
     initialRun.current = userId; setStatus(null); setConfirmDisconnect(false);
     const load = async () => {
-      setBusy('status'); setError(''); setNotice('');
+      setBusy('status'); setError(''); setNotice(''); setWarnings([]);
       const url = new URL(window.location.href); const callback = url.searchParams.get('google_callback') === '1'; const callbackError = url.searchParams.get('google_error');
       if (callbackError) { clearCallback(); setError(callbackError === 'denied' ? 'Bạn đã hủy kết nối Google Calendar. Có thể thử lại bất kỳ lúc nào.' : 'Phiên kết nối Google không hợp lệ hoặc đã hết hạn. Hãy kết nối lại.'); }
       if (callback) {
@@ -67,11 +68,13 @@ export function GoogleCalendarSync({ userId, onSynced, onStatusChange }: Props) 
     catch (reason) { if (isCurrent()) { setError(getErrorMessage(reason) || 'Không thể bắt đầu kết nối Google Calendar.'); setBusy(null); } }
   };
   const disconnect = async () => {
-    if (!userId || busy) return; setBusy('disconnect'); setError(''); setNotice('');
+    if (!userId || busy) return; setBusy('disconnect'); setError(''); setNotice(''); setWarnings([]);
     try { const result = await disconnectGoogleCalendar(); if (!isCurrent()) return; setStatus(result); setConfirmDisconnect(false); try { await synced.current?.(); } catch { /* Local disconnect already succeeded. */ } if (isCurrent()) setNotice('Đã ngắt kết nối và gỡ bản sao sự kiện Google trong Life OS. Lịch Google không bị thay đổi.'); }
     catch (reason) { if (isCurrent()) setError(getErrorMessage(reason) || 'Không thể ngắt kết nối Google Calendar.'); }
     finally { if (isCurrent()) setBusy(null); }
   };
+  const warning = warnings.length ? warnings.join(' ') : status?.lastError;
+  const reconnectSuggested = Boolean(error || status?.lastError && /kết nối lại|cấp quyền|token|hết hạn/i.test(status.lastError));
 
   return <section id="google-calendar-sync" aria-label="Đồng bộ Google Calendar" className="lifeos-panel scroll-mt-24 space-y-3 p-4 sm:p-5">
     <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white"><CalendarDays className="h-4 w-4 text-indigo-500" /> Google Calendar <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">Google ↔ Life OS</span></h2><p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Mỗi tài khoản Life OS kết nối Google riêng. Đồng bộ tất cả lịch có quyền truy cập; mặc định {GOOGLE_CALENDAR_PAST_DAYS} ngày trước–{GOOGLE_CALENDAR_FUTURE_DAYS} ngày tới. Tạo, sửa và xóa từ web được gửi trực tiếp lên Google; lịch tự kiểm tra mỗi phút khi mở.</p></div></div>
@@ -80,13 +83,13 @@ export function GoogleCalendarSync({ userId, onSynced, onStatusChange }: Props) 
     {status?.connected && status.canManage !== true && status.canEdit === true && <p className="text-xs text-amber-700 dark:text-amber-300">Bạn có quyền sửa sự kiện; để tạo hoặc quản lý lịch phụ, hãy kết nối lại và cấp quyền quản lý lịch.</p>}
     {status?.connected && status.canEdit !== true && <p role="status" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">Kết nối hiện tại chỉ có quyền đọc. Bấm “Cấp quyền sửa” để cho phép Life OS sửa sự kiện trên Google.</p>}
     {status && !status.configured && <p role="status" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">Quản trị viên cần cấu hình Google OAuth trên máy chủ trước khi có thể kết nối hoặc đồng bộ.</p>}
-    {status?.lastError && !error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{status.lastError}</p>}
+    {warning && !error && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">{warning}</p>}
     {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{error}</p>}
     {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-xs text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300">{notice}</p>}
     <div className="flex flex-wrap items-center gap-2">
       {!status?.connected && <button type="button" data-google-connect="true" onClick={() => void connect()} disabled={!userId || Boolean(busy)} className={primaryClass}><Link2 className="h-4 w-4" />{busy === 'connect' ? 'Đang chuyển tới Google…' : 'Kết nối Google Calendar'}</button>}
       {!status && error && <button type="button" onClick={() => { initialRun.current = null; setStatusAttempt(value => value + 1); }} disabled={Boolean(busy)} className={buttonClass}><RefreshCw className="h-4 w-4" /> Thử lại</button>}
-      {status?.connected && <><button type="button" onClick={() => void sync()} disabled={!status.configured || Boolean(busy)} className={primaryClass}><RefreshCw className={`h-4 w-4 ${busy === 'sync' ? 'animate-spin' : ''}`} />{busy === 'sync' ? 'Đang đồng bộ…' : 'Đồng bộ ngay'}</button>{(status.canEdit !== true || status.canManage !== true || error || status.lastError) && <button type="button" data-google-reauthorize={status.canEdit !== true || status.canManage !== true ? 'true' : undefined} onClick={() => void connect()} disabled={!status.configured || Boolean(busy)} className={buttonClass}><Link2 className="h-4 w-4" />{status.canEdit !== true ? 'Cấp quyền sửa' : status.canManage !== true ? 'Cấp quyền quản lý lịch' : 'Kết nối lại Google'}</button>}<button type="button" onClick={() => setConfirmDisconnect(true)} disabled={Boolean(busy)} className={buttonClass}><Unlink className="h-4 w-4" /> Ngắt kết nối</button></>}
+      {status?.connected && <><button type="button" onClick={() => void sync()} disabled={!status.configured || Boolean(busy)} className={primaryClass}><RefreshCw className={`h-4 w-4 ${busy === 'sync' ? 'animate-spin' : ''}`} />{busy === 'sync' ? 'Đang đồng bộ…' : 'Đồng bộ ngay'}</button>{(status.canEdit !== true || status.canManage !== true || reconnectSuggested) && <button type="button" data-google-reauthorize={status.canEdit !== true || status.canManage !== true ? 'true' : undefined} onClick={() => void connect()} disabled={!status.configured || Boolean(busy)} className={buttonClass}><Link2 className="h-4 w-4" />{status.canEdit !== true ? 'Cấp quyền sửa' : status.canManage !== true ? 'Cấp quyền quản lý lịch' : 'Kết nối lại Google'}</button>}<button type="button" onClick={() => setConfirmDisconnect(true)} disabled={Boolean(busy)} className={buttonClass}><Unlink className="h-4 w-4" /> Ngắt kết nối</button></>}
       {busy === 'status' && <span className="text-xs text-slate-500 dark:text-slate-400">Đang kiểm tra kết nối…</span>}
       {busy === 'complete' && <span className="text-xs text-slate-500 dark:text-slate-400">Đang hoàn tất kết nối Google…</span>}
     </div>

@@ -65,7 +65,12 @@ async function authenticate(request: GoogleCalendarRequest, env: GoogleCalendarE
 async function supabase(env: GoogleCalendarEnvironment, token: string, path: string, fetcher: GoogleCalendarFetcher, method = 'GET', body?: unknown, prefer?: string): Promise<unknown> {
   const db = databaseConfig(env); if (!db) throw new GoogleCalendarError(503, 'GOOGLE_CALENDAR_NOT_CONFIGURED', 'Máy chủ chưa cấu hình Supabase cho Google Calendar.');
   const response = await timed(fetcher, `${db.url}/rest/v1/${path}`, { method, headers: { apikey: db.key, Authorization: `Bearer ${token}`, Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(prefer ? { Prefer: prefer } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
-  if (!response.ok) throw new GoogleCalendarError(response.status >= 500 ? 502 : response.status, 'GOOGLE_CALENDAR_DATABASE_ERROR', 'Không thể đọc hoặc lưu dữ liệu Google Calendar. Hãy kiểm tra migration và thử lại.');
+  if (!response.ok) {
+    const failure = await readJson(response);
+    const detail = object(failure) ? `${String(failure.message || '')} ${String(failure.details || '')}` : '';
+    if (object(failure) && failure.code === 'PGRST204' && /end_date/i.test(detail) && /\bevents\b/i.test(detail)) throw new GoogleCalendarError(response.status >= 500 ? 502 : response.status, 'GOOGLE_CALENDAR_DATABASE_ERROR', 'Cơ sở dữ liệu chưa có cột ngày kết thúc sự kiện. Hãy áp dụng migration Google Calendar đợt 7 rồi thử lại.');
+    throw new GoogleCalendarError(response.status >= 500 ? 502 : response.status, 'GOOGLE_CALENDAR_DATABASE_ERROR', 'Không thể đọc hoặc lưu dữ liệu Google Calendar. Hãy kiểm tra migration và thử lại.');
+  }
   return response.status === 204 ? null : readJson(response);
 }
 async function connection(env: GoogleCalendarEnvironment, token: string, userId: string, fetcher: GoogleCalendarFetcher, full = false): Promise<Connection | null> {

@@ -32,8 +32,9 @@ Life OS hỗ trợ 2 chế độ lưu trữ:
 7. Chạy `supabase/migrations/20261221030000_phase4_google_calendar.sql` để bật kết nối Google Calendar theo từng tài khoản; migration này an toàn khi chạy lại.
 8. Chạy `supabase/migrations/20261221040000_phase5_google_calendar_edit.sql` sau đợt 4 để lưu quyền sửa và phiên bản sự kiện Google; migration này an toàn khi chạy lại. Kết nối cũ vẫn chỉ đọc cho đến khi người dùng cấp quyền lại.
 9. Chạy `supabase/migrations/20261221050000_phase6_google_calendar_full_sync.sql` sau đợt 5 để đồng bộ nhiều lịch, lưu khách mời/địa điểm/nhắc nhở và phân biệt sự kiện Life OS đã đưa lên Google. Migration này an toàn khi chạy lại.
-10. Click **"Run"** (hoặc Ctrl+Enter) cho từng file và đợi "Success".
-11. Không chạy migration trực tiếp trên dữ liệu thật trước khi có bản sao lưu; nên kiểm tra trên project thử trước.
+10. Nếu đã áp dụng đợt 6 trước khi có cột `end_date`, chạy `supabase/migrations/20261221060000_phase7_google_calendar_event_dates.sql` để sửa lỗi không lưu được sự kiện Google trên database cũ. Migration này an toàn khi chạy lại và giữ nguyên dữ liệu hiện có.
+11. Click **"Run"** (hoặc Ctrl+Enter) cho từng file và đợi "Success".
+12. Không chạy migration trực tiếp trên dữ liệu thật trước khi có bản sao lưu; nên kiểm tra trên project thử trước.
 
 ### Bước 3: Lấy API Keys
 
@@ -65,7 +66,7 @@ npm run dev
 - Thiết lập `VITE_SUPABASE_URL` và `VITE_SUPABASE_ANON_KEY` trong Vercel cho môi trường production/preview. Chỉ dùng anon/public key; không dùng service-role key trong frontend.
 - `vercel.json` đã cấu hình fallback cho các route SPA và header bảo mật cơ bản. Favicon và metadata được build cùng ứng dụng.
 - Nếu bật xác nhận email hoặc dùng **Quên mật khẩu?**, thêm URL production `/auth?reset=1` (và URL preview tương ứng nếu cần) vào Redirect URL của Supabase; Site URL vẫn là domain production. Email đặt lại mở trang đổi mật khẩu, không tự đăng nhập bằng mật khẩu mới.
-- Migration đợt 1–6 không được tự động chạy khi deploy frontend. Hãy kiểm tra và áp dụng riêng theo quy trình đã được phê duyệt trước khi dùng lịch sử quỹ/nợ, xuất/nhập JSON, liên kết công việc–lịch hoặc Google Calendar trên database cũ.
+- Migration đợt 1–7 không được tự động chạy khi deploy frontend. Hãy kiểm tra và áp dụng riêng theo quy trình đã được phê duyệt trước khi dùng lịch sử quỹ/nợ, xuất/nhập JSON, liên kết công việc–lịch hoặc Google Calendar trên database cũ.
 
 ## 📅 Google Calendar theo từng tài khoản (tùy chọn)
 

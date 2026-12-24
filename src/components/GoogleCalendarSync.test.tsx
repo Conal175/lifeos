@@ -51,6 +51,15 @@ describe('Google Calendar account connection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cấp quyền sửa' })); expect(await screen.findByText('Không thể mở Google')).toBeTruthy(); expect(connectGoogleCalendar).toHaveBeenCalledOnce();
   });
 
+  it('shows partial database warnings once, avoids suggesting OAuth reconnect, and clears them after recovery', async () => {
+    const warning = 'Holidays in Vietnam: Cơ sở dữ liệu chưa có cột ngày kết thúc sự kiện. Hãy áp dụng migration Google Calendar đợt 7 rồi thử lại.';
+    vi.mocked(getGoogleCalendarStatus).mockResolvedValue({ configured: true, connected: true, canEdit: true, canManage: true, lastError: warning });
+    vi.mocked(syncGoogleCalendar).mockResolvedValueOnce({ configured: true, connected: true, canEdit: true, canManage: true, synced: 0, removed: 0, calendarsSynced: 1, warnings: [warning], lastError: warning }).mockResolvedValueOnce({ configured: true, connected: true, canEdit: true, canManage: true, synced: 2, removed: 0, calendarsSynced: 3, lastError: null });
+    render(<GoogleCalendarSync userId="user-1" />);
+    expect(await screen.findByText(/Đã đồng bộ 0 sự kiện từ 1 lịch/)).toBeTruthy(); expect(screen.getAllByText(warning)).toHaveLength(1); expect(screen.queryByRole('button', { name: 'Kết nối lại Google' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng bộ ngay' })); expect(await screen.findByText(/Đã đồng bộ 2 sự kiện từ 3 lịch/)).toBeTruthy(); expect(screen.queryByText(warning)).toBeNull();
+  });
+
   it('allows retrying a failed status check and surfaces sync errors without hiding the account', async () => {
     vi.mocked(getGoogleCalendarStatus).mockRejectedValueOnce(new Error('Mạng tạm thời')).mockResolvedValue({ configured: true, connected: true, canEdit: true, googleEmail: 'lan@example.test' }); vi.mocked(syncGoogleCalendar).mockRejectedValue(new Error('Google yêu cầu kết nối lại'));
     render(<GoogleCalendarSync userId="user-1" />); expect(await screen.findByText('Mạng tạm thời')).toBeTruthy(); fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));

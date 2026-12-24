@@ -13,6 +13,7 @@ const eventLinkMigration = readFileSync(resolve('supabase/migrations/20261221020
 const googleCalendarMigration = readFileSync(resolve('supabase/migrations/20261221030000_phase4_google_calendar.sql'), 'utf8');
 const googleCalendarEditMigration = readFileSync(resolve('supabase/migrations/20261221040000_phase5_google_calendar_edit.sql'), 'utf8');
 const googleCalendarFullMigration = readFileSync(resolve('supabase/migrations/20261221050000_phase6_google_calendar_full_sync.sql'), 'utf8');
+const googleCalendarDatesMigration = readFileSync(resolve('supabase/migrations/20261221060000_phase7_google_calendar_event_dates.sql'), 'utf8');
 let db: PGlite;
 
 async function scalar(sql: string, params: unknown[] = []) {
@@ -103,6 +104,25 @@ describe('phase 4 Google Calendar migration', () => {
 });
 
 describe('phase 6 full Google Calendar sync migration', () => {
+  it('restores event end dates for old databases through both phase 6 and the targeted phase 7 repair', async () => {
+    await db.query(`INSERT INTO public.events(id,user_id,title,date) VALUES ('date-repair',$1,'Legacy','2026-12-21')`, [user]);
+    const removeEndDate = 'ALTER TABLE public.events DROP CONSTRAINT IF EXISTS events_end_date_check; ALTER TABLE public.events DROP COLUMN IF EXISTS end_date;';
+    try {
+      await db.exec(removeEndDate);
+      await db.exec(googleCalendarFullMigration);
+      expect(await scalar("SELECT end_date::text FROM public.events WHERE id='date-repair'")).toBe('2026-12-21');
+      expect(await scalar("SELECT count(*) FROM pg_constraint WHERE conrelid='public.events'::regclass AND conname='events_end_date_check'")).toBe(1);
+      await db.exec(removeEndDate);
+      await db.exec(googleCalendarDatesMigration);
+      await db.exec(googleCalendarDatesMigration);
+      expect(await scalar("SELECT end_date::text FROM public.events WHERE id='date-repair'")).toBe('2026-12-21');
+      expect(await scalar("SELECT count(*) FROM pg_constraint WHERE conrelid='public.events'::regclass AND conname='events_end_date_check'")).toBe(1);
+      await db.query(`INSERT INTO public.events(id,user_id,title,date,end_date,google_calendar_id,google_event_id,google_read_only,google_origin) VALUES ('holiday-repair',$1,'Holiday','2026-12-24','2026-12-25','en.vietnamese#holiday@group.v.calendar.google.com','20261224',true,'imported')`, [user]);
+      expect(await scalar("SELECT end_date::text FROM public.events WHERE id='holiday-repair'")).toBe('2026-12-25');
+      await expect(db.query(`INSERT INTO public.events(id,user_id,title,date,end_date) VALUES ('invalid-repair',$1,'Invalid','2026-12-24','2026-12-23')`, [user])).rejects.toThrow('events_end_date_check');
+    } finally { await db.exec(googleCalendarDatesMigration); await db.query("DELETE FROM public.events WHERE id IN ('date-repair','holiday-repair','invalid-repair')"); }
+  });
+
   it('stores calendar selections and rich event fields while preserving native provenance on disconnect', async () => {
     expect(await scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='events' AND column_name IN ('location','attendees','reminders','google_origin','google_recurrence','google_conference_link','google_status','google_generated')")).toBe(8);
     expect(await scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='google_calendar_connections' AND column_name='calendars'")).toBe(1);

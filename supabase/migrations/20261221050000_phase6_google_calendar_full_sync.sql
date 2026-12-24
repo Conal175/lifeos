@@ -1,6 +1,14 @@
 -- Life OS phase 6: two-way Google Calendar sync across all calendars. Run after phase 5; safe to repeat.
 BEGIN;
 
+-- Google event imports include end_date even on installations that skipped phase 1.
+ALTER TABLE public.events ADD COLUMN IF NOT EXISTS end_date DATE;
+UPDATE public.events SET end_date = date WHERE end_date IS NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.events'::regclass AND conname = 'events_end_date_check') THEN
+    ALTER TABLE public.events ADD CONSTRAINT events_end_date_check CHECK (end_date IS NULL OR end_date >= date);
+  END IF;
+END $$;
 ALTER TABLE public.google_calendar_connections ADD COLUMN IF NOT EXISTS calendars JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE public.events ADD COLUMN IF NOT EXISTS location TEXT;
 ALTER TABLE public.events ADD COLUMN IF NOT EXISTS attendees JSONB NOT NULL DEFAULT '[]'::jsonb;
