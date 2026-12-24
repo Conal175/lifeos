@@ -87,7 +87,7 @@ export function Auth() {
   if (recovery) return <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 p-4"><div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-2xl dark:bg-gray-800"><h1 className="mb-2 text-2xl font-bold text-gray-900 dark:text-white">Đặt lại mật khẩu</h1>{recoverySuccess ? <><p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">Đã cập nhật mật khẩu.</p><button type="button" onClick={() => navigate('/dashboard', { replace: true })} className="mt-4 w-full rounded-lg bg-indigo-600 py-3 font-semibold text-white">Vào Life OS</button></> : <form onSubmit={savePassword} className="space-y-4"><p className="text-sm text-gray-600 dark:text-gray-400">Mở liên kết từ email đặt lại mật khẩu để tiếp tục.</p><label className="block text-sm text-gray-700 dark:text-gray-200">Mật khẩu mới<input type="password" aria-label="Mật khẩu mới" autoComplete="new-password" minLength={6} required value={newPassword} onChange={event => setNewPasswordValue(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 dark:border-gray-600 dark:bg-gray-700 dark:text-white" /></label><label className="block text-sm text-gray-700 dark:text-gray-200">Xác nhận mật khẩu mới<input type="password" aria-label="Xác nhận mật khẩu mới" autoComplete="new-password" minLength={6} required value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 dark:border-gray-600 dark:bg-gray-700 dark:text-white" /></label>{recoveryError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-600">{recoveryError}</p>}<button type="submit" disabled={resetLoading} className="w-full rounded-lg bg-indigo-600 py-3 font-semibold text-white disabled:opacity-50">{resetLoading ? 'Đang lưu…' : 'Lưu mật khẩu mới'}</button></form>}</div></div>;
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 p-4">
+    <main className="min-h-screen flex items-center justify-center bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 p-4">
       <div className="w-full max-w-md bg-white dark:bg-gray-800 rounded-2xl shadow-2xl p-8">
         <div className="text-center mb-8">
           <h1 className="text-4xl font-bold bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 bg-clip-text text-transparent mb-3">Life OS</h1>
@@ -160,18 +160,19 @@ export function Auth() {
             </button>
           </p>
         </div>
-        <footer className="mt-6 border-t border-gray-200 pt-4 text-center dark:border-gray-700">
+        <section aria-labelledby="lifeos-public-info" className="mt-6 border-t border-gray-200 pt-4 text-center dark:border-gray-700">
+          <h2 id="lifeos-public-info" className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Về Life OS</h2>
           <p className="text-xs leading-5 text-gray-600 dark:text-gray-300">Life OS giúp bạn quản lý công việc, lịch, tài chính cá nhân, mục tiêu, ghi chú và nhật ký. Bạn có thể kết nối Google Calendar để đồng bộ lịch khi muốn.</p>
           <nav aria-label="Thông tin pháp lý" className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs font-semibold">
             <a href="/privacy" className="text-indigo-600 hover:underline dark:text-indigo-400">Chính sách quyền riêng tư</a>
             <a href="/terms" className="text-indigo-600 hover:underline dark:text-indigo-400">Điều khoản sử dụng</a>
           </nav>
-        </footer>
+        </section>
       </div>
 
       {showRegisterModal && <RegisterModal onClose={() => setShowRegisterModal(false)} />}
       {showReset && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><div role="dialog" aria-modal="true" aria-labelledby="reset-title" className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-gray-800"><button type="button" onClick={() => setShowReset(false)} aria-label="Đóng quên mật khẩu" className="absolute right-4 top-4 text-gray-400"><X className="h-5 w-5" /></button><h2 id="reset-title" className="text-xl font-bold text-gray-900 dark:text-white">Quên mật khẩu?</h2>{resetSent ? <p role="status" className="mt-4 text-sm text-emerald-600 dark:text-emerald-400">Nếu email đã đăng ký, bạn sẽ nhận được liên kết đặt lại mật khẩu.</p> : <form onSubmit={reset} className="mt-4 space-y-3"><p className="text-sm text-gray-600 dark:text-gray-400">Nhập email để nhận liên kết đặt lại mật khẩu.</p><input type="email" aria-label="Email đặt lại mật khẩu" required value={resetEmail} onChange={event => setResetEmail(event.target.value)} className="w-full rounded-lg border px-3 py-2 dark:border-gray-600 dark:bg-gray-700 dark:text-white" />{resetError && <p role="alert" className="text-sm text-red-600">{resetError}</p>}<button type="submit" disabled={resetLoading} className="w-full rounded-lg bg-indigo-600 py-2 font-semibold text-white disabled:opacity-50">{resetLoading ? 'Đang gửi…' : 'Gửi liên kết đặt lại'}</button></form>}</div></div>}
-    </div>
+    </main>
   );
 }
 

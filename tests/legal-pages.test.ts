@@ -40,6 +40,7 @@ describe('public legal pages', () => {
     const document = documentFor('../index.html');
     const publicContent = document.querySelector('#root');
     expect(publicContent?.querySelector('h1')?.textContent).toBe('Life OS');
+    expect(publicContent?.querySelector('section[aria-labelledby="lifeos-public-info"] h2')?.textContent).toBe('Về Life OS');
     expect(publicContent?.textContent).toContain('Google Calendar');
     expect(publicContent?.querySelector('a[href="/privacy"]')).toBeTruthy();
     expect(publicContent?.querySelector('a[href="/terms"]')).toBeTruthy();
