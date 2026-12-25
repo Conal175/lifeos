@@ -50,7 +50,7 @@ describe('AI personal data context', () => {
       journal: [row('open', { date: '2026-12-21', content: 'Nhật ký mở', is_private: false, images: ['https://private.test/image'], audio_url: 'https://private.test/audio', completed_habits: ['habit'] }), row('locked', { date: '2026-12-20', content: 'LOCKED-CONTENT', is_private: true }), row('unknown', { date: '2026-12-19', content: 'UNKNOWN-CONTENT', is_private: null })],
       transactions: [row('tx1', { type: 'income', amount: 1000, category: 'Lương', date: '2026-12-01' }), row('tx2', { type: 'expense', amount: 200, category: 'Ăn', date: '2026-12-20' }), row('tx3', { type: 'expense', amount: 50, category: 'Ăn', date: '2025-01-01' })],
       budgets: [row('budget', { name: 'Ăn', category: 'Ăn', limit: 500, spent: 200 })],
-      debts: [row('debt', { type: 'owe', person: 'Minh', amount: 100, completed: false })],
+      debts: [row('debt', { type: 'owe', person: 'Minh', amount: 100, completed: false }), row('debt2', { type: 'owed', person: 'Bi', amount: 200, completed: false })],
       savings_goals: [row('savings', { name: 'Dự phòng', target: 1000, current: 100 })],
       investments: [row('investment', { name: 'VNM', type: 'stock', quantity: 2, buy_price: 10, current_price: 12 })],
       notifications: [row('notification', { title: 'Nhắc', message: 'Nội dung nhắc' })],
@@ -58,7 +58,7 @@ describe('AI personal data context', () => {
       debt_payments: [row('payment', { debt_id: 'debt', amount: 20, date: '2026-12-20' })],
     });
     const result = await read(fetcher, 'Lập kế hoạch hôm nay');
-    expect(result.summary).toMatchObject({ scanned: 14, records: 16, lockedJournal: 'excluded', unavailable: [], truncated: false, incomplete: false });
+    expect(result.summary).toMatchObject({ scanned: 14, records: 17, lockedJournal: 'excluded', unavailable: [], truncated: false, incomplete: false });
     expect(result.summary.categories).toHaveLength(14);
     expect(fetcher.mock.calls.some(([input]) => String(input).includes('/notes?'))).toBe(false);
     expect(result.prompt).toContain('Soạn báo cáo'); expect(result.prompt).toContain('VNM'); expect(result.prompt).toContain('Dự phòng'); expect(result.prompt).toContain('Nhật ký mở');
@@ -68,6 +68,11 @@ describe('AI personal data context', () => {
     expect(section(result.prompt, 'transactions').summary).toMatchObject({ totals: { income: { count: 1, amount: 1000 }, expense: { count: 2, amount: 250 } }, recent: { last30Days: { income: 1000, expense: 200 } } });
     expect(section(result.prompt, 'investments').items[0]).toMatchObject({ costValue: 20, marketValue: 24 });
     expect(section(result.prompt, 'savings_movements').items[0].goal).toBe('Dự phòng');
+    // Debt direction must be spelled out so the model never swaps 'I owe' with 'owed to me'.
+    expect(section(result.prompt, 'debts').items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ person: 'Minh', direction: 'tôi nợ người này — tôi sẽ trả tiền' }),
+      expect.objectContaining({ person: 'Bi', direction: 'người này nợ tôi — tôi sẽ thu tiền' }),
+    ]));
     expect(section(result.prompt, 'debt_payments').items[0].person).toBe('Minh');
     expect(fetcher.mock.calls.every(([input, init]) => { const target = new URL(String(input)); return target.searchParams.get(target.pathname.endsWith('/profiles') ? 'id' : 'user_id') === `eq.${user}` && (init?.headers as Record<string, string>).Authorization === 'Bearer session-token' && (init?.headers as Record<string, string>).apikey === 'public-anon' && init?.cache === 'no-store'; })).toBe(true);
     const journalCall = fetcher.mock.calls.find(([input]) => String(input).includes('/journal?'))!;
