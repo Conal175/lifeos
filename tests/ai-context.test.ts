@@ -79,6 +79,27 @@ describe('AI personal data context', () => {
     expect(new URL(String(journalCall[0])).searchParams.get('is_private')).toBe('eq.false');
   });
 
+  it('keeps today events first even when other events match the query', async () => {
+    // Regression: relevance-first ordering let800+ calendar rows match generic prompt
+    // tokens, pushing today's schedule out of the limited window and making the model
+    // claim there were no events today.
+    const fetcher = database('all', {
+      events: [
+        row('future-match', { title: 'Trao đổi công việc định kỳ', date: '2027-01-05', start_time: '09:00:00' }),
+        row('today-late', { title: 'Lịch học yoga', date: '2026-12-21', start_time: '20:00:00' }),
+        row('today-early', { title: 'Đi chạy bộ', date: '2026-12-21', start_time: '06:30:00' }),
+        row('past-match', { title: 'Công việc đã làm', date: '2026-11-01', start_time: '10:00:00' }),
+      ],
+    });
+    const result = await read(fetcher, 'Giúp tôi chọn việc quan trọng và công việc');
+    expect(section(result.prompt, 'events').items.map(item => item.title)).toEqual([
+      'Đi chạy bộ',
+      'Lịch học yoga',
+      'Trao đổi công việc định kỳ',
+      'Công việc đã làm',
+    ]);
+  });
+
   it('includes deposit terms and separates received from estimated interest', async () => {
     const fetcher = database('all', { investments: [row('deposit', { name: 'Sổ', type: 'deposit', quantity: 1, buy_price: 1000000, current_price: 1000000, principal: 1000000, annual_rate: 5.5, start_date: '2026-01-01', maturity_date: '2026-12-31', interest_received: 1000, institution: 'Ngân hàng' })] });
     const result = await read(fetcher, 'Sổ tiết kiệm và lãi ngân hàng');

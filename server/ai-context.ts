@@ -112,6 +112,20 @@ function relevance(row: Row, config: Config, queryTokens: string[]): number {
 function rowDate(row: Row): string { return dateValue(row.date) || dateValue(row.due_date) || dateValue(row.deadline) || dateValue(row.updated_at) || dateValue(row.created_at); }
 function sortedRows(table: AiContextCategory, rows: Row[], config: Config, queryTokens: string[], today: string): Row[] {
   return [...rows].sort((left, right) => {
+    if (table === 'events') {
+      // Calendar correctness beats text relevance: dense Google calendars match almost any
+      // query token, so a relevance-first order filled the limited window with other days
+      // and hid today's schedule from the model. Today is always first and chronological;
+      // only within the same day-bucket does relevance decide.
+      const a = rowDate(left); const b = rowDate(right);
+      const bucket = (date: string) => (date === today ? 0 : date > today ? 1 : 2);
+      const ba = bucket(a); const bb = bucket(b);
+      if (ba !== bb) return ba - bb;
+      const rel = relevance(right, config, queryTokens) - relevance(left, config, queryTokens);
+      if (ba === 0) return String(left.start_time || '').localeCompare(String(right.start_time || '')) || rel;
+      if (rel) return rel;
+      return ba === 1 ? a.localeCompare(b) : b.localeCompare(a);
+    }
     const match = relevance(right, config, queryTokens) - relevance(left, config, queryTokens);
     if (match) return match;
     if (table === 'tasks') {
@@ -120,12 +134,6 @@ function sortedRows(table: AiContextCategory, rows: Row[], config: Config, query
       if (completion) return completion;
       const priority = (row: Row) => ({ urgent: 0, high: 1, medium: 2, low: 3 } as Record<string, number>)[String(row.priority)] ?? 4;
       const urgent = priority(left) - priority(right); if (urgent) return urgent;
-    }
-    if (table === 'events') {
-      const a = rowDate(left); const b = rowDate(right);
-      const upcomingA = a >= today; const upcomingB = b >= today;
-      if (upcomingA !== upcomingB) return upcomingA ? -1 : 1;
-      if (upcomingA) return a.localeCompare(b);
     }
     return rowDate(right).localeCompare(rowDate(left)) || String(left.id || '').localeCompare(String(right.id || ''));
   });
