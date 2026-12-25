@@ -16,6 +16,7 @@ const googleCalendarFullMigration = readFileSync(resolve('supabase/migrations/20
 const googleCalendarDatesMigration = readFileSync(resolve('supabase/migrations/20261221060000_phase7_google_calendar_event_dates.sql'), 'utf8');
 const financeMigration = readFileSync(resolve('supabase/migrations/20261221070000_phase8_finance_investments.sql'), 'utf8');
 const transactionTimeMigration = readFileSync(resolve('supabase/migrations/20261221080000_phase9_transaction_time.sql'), 'utf8');
+const protectTriggerFixMigration = readFileSync(resolve('supabase/migrations/20261221090000_phase10_protect_balances_fix.sql'), 'utf8');
 let db: PGlite;
 
 async function scalar(sql: string, params: unknown[] = []) {
@@ -66,6 +67,8 @@ beforeAll(async () => {
   await db.exec(financeMigration);
   await db.exec(transactionTimeMigration);
   await db.exec(transactionTimeMigration);
+  await db.exec(protectTriggerFixMigration);
+  await db.exec(protectTriggerFixMigration);
   await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
 });
 
@@ -251,6 +254,15 @@ describe('phase 1 PostgreSQL migration', () => {
     await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [other]);
     await expect(db.query("SELECT public.apply_savings_movement('goal',10,'deposit',true,'2026-12-21','foreign')")).rejects.toThrow('Không tìm thấy');
     await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
+  });
+  it('allows direct debt edits without evaluating savings-only columns', async () => {
+    await reset(); await goal(); await debt();
+    // Regression: the shared balance trigger used to crash debt UPDATEs with
+    // 42703 'record "new" has no field "current"' because AND did not short-circuit.
+    await db.query("UPDATE public.debts SET amount = 700, person = 'Nam' WHERE id = 'debt'");
+    expect(await scalar("SELECT amount FROM public.debts WHERE id = 'debt'")).toBe(700);
+    await expect(db.query("UPDATE public.debts SET paid_amount = 50 WHERE id = 'debt'")).rejects.toThrow('Vui lòng ghi nhận hoặc hoàn tác thanh toán qua khoản nợ.');
+    await expect(db.query("UPDATE public.savings_goals SET current = 10 WHERE id = 'goal'")).rejects.toThrow('Vui lòng nạp hoặc rút qua quỹ để cập nhật số dư.');
   });
 });
 
