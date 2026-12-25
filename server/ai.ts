@@ -146,6 +146,20 @@ async function requestProvider(config: ProviderConfig, env: AiEnvironment, key: 
   }
 }
 
+// A weak or overloaded model may ignore the JSON envelope (prose, truncated JSON, or an
+// unsupported operation type). Never surface that as a hard error: recover the reply text
+// and return an empty operation list so the conversation continues and nothing is saved.
+function operationsReplyFallback(text: string): string {
+  const trimmed = text.trim();
+  try {
+    const value: unknown = JSON.parse(trimmed.replace(/^```(?:json)?\s*|\s*```$/gi, ''));
+    if (isObject(value) && typeof value.reply === 'string' && value.reply.trim()) return value.reply.trim();
+  } catch { /* not JSON or truncated mid-flight */ }
+  const match = trimmed.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  if (match) { try { const reply = JSON.parse(`"${match[1]}"`); if (typeof reply === 'string' && reply.trim()) return reply.trim(); } catch { /* fall through */ } }
+  return trimmed;
+}
+
 function providerFailure(status: number, data: unknown): ProviderFailure {
   const outer = isObject(data) ? data : {};
   const error = isObject(outer.error) ? outer.error : {};
@@ -379,7 +393,7 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
   }
   if (operationsRequested === true) {
     const result = parseAiChatOperations(text);
-    if (!result) return json(502, { error: 'Gemini không trả về danh sách thao tác hợp lệ. Chưa có dữ liệu nào được lưu; vui lòng thử lại.', code: 'AI_OPERATIONS_INVALID' });
+    if (!result) return json(200, { reply: operationsReplyFallback(text), operations: [], ...(context ? { context: context.summary } : {}) });
     return json(200, { ...result, ...(context ? { context: context.summary } : {}) });
   }
   return json(200, { reply: text, ...(context ? { context: context.summary } : {}) });

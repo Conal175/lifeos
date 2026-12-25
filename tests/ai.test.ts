@@ -162,11 +162,15 @@ describe('AI API', () => {
     expect(payload.systemInstruction.parts[0].text).toContain('Asia/Ho_Chi_Minh'); expect(payload.systemInstruction.parts[0].text).toContain('luôn đề xuất task.create'); expect(JSON.stringify(payload)).not.toContain('do-not-forward');
   });
 
-  it('rejects invalid operation flags and malformed provider output without saving', async () => {
+  it('rejects invalid operation flags and degrades malformed provider output without saving', async () => {
     const fetcher = provider('operations-invalid-user', 'plain text');
     expect((await processAiRequest(post({ messages, operations: 'true' }), env, fetcher)).status).toBe(400);
-    const result = await processAiRequest(post({ messages, operations: true }), env, fetcher);
-    expect(result).toMatchObject({ status: 502, body: { code: 'AI_OPERATIONS_INVALID' } });
+    const prose = await processAiRequest(post({ messages, operations: true }), env, fetcher);
+    expect(prose).toMatchObject({ status: 200, body: { reply: 'plain text', operations: [] } });
+    const broken = provider('operations-broken-user', JSON.stringify({ reply: 'Xem trước', operations: [{ type: 'delete_all' }] }));
+    expect(await processAiRequest(post({ messages, operations: true }), env, broken)).toMatchObject({ status: 200, body: { reply: 'Xem trước', operations: [] } });
+    const truncated = provider('operations-truncated-user', '{"reply":"Nửa câu","operations":[{"type":"task.cre');
+    expect(await processAiRequest(post({ messages, operations: true }), env, truncated)).toMatchObject({ status: 200, body: { reply: 'Nửa câu', operations: [] } });
   });
 
   it('defaults to the low-latency Gemini Flash-Lite model and ignores unrelated provider keys', async () => {
