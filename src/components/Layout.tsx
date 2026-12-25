@@ -8,7 +8,7 @@ import {
   LayoutDashboard, Wallet, CheckSquare,
   BookOpen, Settings, Bell,
   Menu, X, LogOut, User, Moon, Sun, Globe,
-  ChevronDown, ChevronRight, Sparkles, Bot, Settings2, Plus, CalendarDays, MoreHorizontal, ClipboardCheck
+  ChevronDown, ChevronRight, Sparkles, Bot, Settings2, Plus, CalendarDays, MoreHorizontal, ClipboardCheck, BarChart3
 } from 'lucide-react';
 import { QuickAdd } from './QuickAdd';
 import { SAVINGS_ROUTE } from '../utils/savings-navigation';
@@ -55,6 +55,7 @@ const standaloneItems = [
 const standaloneItems2 = [
   { label: 'Phát triển bản thân', path: '/self-development', icon: Sparkles, emoji: '🌱' },
   { label: 'Đánh giá tuần', path: '/weekly', icon: ClipboardCheck, emoji: '🗓️' },
+  { label: 'Báo cáo', path: '/reports', icon: BarChart3, emoji: '📊' },
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {

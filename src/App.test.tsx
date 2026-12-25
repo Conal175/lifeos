@@ -8,6 +8,7 @@ vi.mock('./context/AppContext', () => ({ AppProvider: ({ children }: { children:
 vi.mock('./components/Layout', () => ({ Layout: ({ children }: { children: ReactNode }) => children }));
 vi.mock('./pages/Journal', () => ({ JournalPage: () => <h1>Nhật ký cá nhân</h1> }));
 vi.mock('./pages/Dashboard', () => ({ Dashboard: () => <h1>Dashboard</h1> }));
+vi.mock('./pages/Reports', () => ({ Reports: () => <h1>Báo cáo</h1> }));
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); state.authenticated = false; });
 
@@ -32,14 +33,14 @@ describe('production routing', () => {
     window.history.replaceState({}, '', '/notes'); render(<App />); expect(window.location.pathname).toBe('/auth');
   });
 
-  it('redirects reports to the canonical dashboard and preserves its filter and section', () => {
-    state.authenticated = true; window.history.replaceState({}, '', '/reports?period=year#finance-overview');
+  it('renders the real reports page for authenticated users', () => {
+    state.authenticated = true; window.history.replaceState({}, '', '/reports?period=last_month');
     render(<App />);
-    expect(window.location.pathname).toBe('/dashboard'); expect(window.location.search).toBe('?period=year'); expect(window.location.hash).toBe('#finance-overview');
-    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeTruthy();
+    expect(window.location.pathname).toBe('/reports');
+    expect(screen.getByRole('heading', { name: 'Báo cáo' })).toBeTruthy();
   });
 
-  it('keeps the retired reports route protected when signed out', () => {
+  it('keeps the reports route protected when signed out', () => {
     window.history.replaceState({}, '', '/reports'); render(<App />); expect(window.location.pathname).toBe('/auth');
   });
 });

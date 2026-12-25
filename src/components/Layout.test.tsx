@@ -19,7 +19,8 @@ describe('responsive navigation', () => {
     expect(screen.getByRole('link', { name: 'Nhật ký cá nhân' }).getAttribute('href')).toBe('/journal');
     expect(screen.getByRole('link', { name: 'Tổng quan' }).getAttribute('href')).toBe('/dashboard');
     expect(screen.getByRole('link', { name: 'Dashboard' }).getAttribute('aria-current')).toBe('page');
-    expect(screen.queryByRole('link', { name: 'Báo cáo' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Báo cáo' }).getAttribute('href')).toBe('/reports');
+    expect(screen.getByRole('link', { name: 'Đánh giá tuần' }).getAttribute('href')).toBe('/weekly');
     expect(screen.getByRole('link', { name: 'Lịch' }).getAttribute('href')).toBe('/calendar');
     fireEvent.click(screen.getByRole('button', { name: 'Thêm nhanh' }));
     expect(screen.getByRole('dialog', { name: 'Thêm nhanh' })).toBeTruthy();
