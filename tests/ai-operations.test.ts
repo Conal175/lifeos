@@ -4,31 +4,35 @@ import { AI_ACTIVE_OPERATION_TYPES, AI_CHAT_OPERATIONS_SCHEMA, aiOperationGroup,
 const task = { type: 'task.create', title: 'Soạn báo cáo', steps: ['Thu thập', 'Thu thập', 'Viết'], priority: 'high', dueDate: '2026-12-21' };
 
 describe('AI chat operation contract', () => {
-  it('recognizes explicit Vietnamese and English actions without treating negative requests as writes', () => {
+  it('only enables operations for explicit action requests, never for plain conversation', () => {
     expect(wantsAiOperations('Tạo công việc và đặt lịch ngày mai')).toBe(true);
-    expect(wantsAiOperations('Lập kế hoạch hôm nay')).toBe(true);
-    expect(wantsAiOperations('Sắp xếp lịch cho ngày mai')).toBe(true);
+    expect(wantsAiOperations('Lập kế hoạch hôm nay')).toBe(false);
+    expect(wantsAiOperations('Sắp xếp lịch cho ngày mai')).toBe(false);
     expect(wantsAiOperations('Create a task and schedule an event')).toBe(true);
     expect(wantsAiOperations('Chỉ gợi ý, không tạo công việc')).toBe(false);
     expect(wantsAiOperations('Chỉ đề xuất tạo công việc')).toBe(false);
     expect(wantsAiOperations('Only suggest create a task')).toBe(false);
     expect(wantsAiOperations('Đừng lưu dữ liệu')).toBe(false);
-    expect(wantsAiOperations('Giúp tôi lên kế hoạch')).toBe(true);
-    expect(wantsAiOperations('Lên kế hoạch tuần này cho tôi')).toBe(true);
-    expect(wantsAiOperations('Giúp tôi lập kế hoạch học IELTS trong 4 tuần')).toBe(true);
-    expect(wantsAiOperations('Help me plan my week')).toBe(true);
+    expect(wantsAiOperations('Giúp tôi lên kế hoạch')).toBe(false);
+    expect(wantsAiOperations('Lên kế hoạch tuần này cho tôi')).toBe(false);
+    expect(wantsAiOperations('Giúp tôi lập kế hoạch học IELTS trong 4 tuần')).toBe(false);
+    expect(wantsAiOperations('Help me plan my week')).toBe(false);
     expect(wantsAiOperations('Turn this plan into tasks')).toBe(true);
+    expect(wantsAiOperations('Biến kế hoạch này thành công việc')).toBe(true);
+    expect(wantsAiOperations('Lưu kế hoạch thành công việc giúp tôi')).toBe(true);
     expect(wantsAiOperations('Tôi không muốn tạo công việc')).toBe(false);
     expect(wantsAiOperations('Tóm tắt báo cáo')).toBe(false);
     expect(wantsAiOperations('Explain the plan')).toBe(false);
+    expect(wantsAiOperations('Hôm nay trời đẹp nhỉ')).toBe(false);
   });
 
-  it('keeps planning mode for clarifications and affirmative follow-ups, but not unrelated chat', () => {
+  it('keeps normal conversation normal even mid-planning, until an action is requested', () => {
     const history = [{ role: 'user', content: 'Giúp tôi lên kế hoạch' }, { role: 'assistant', content: 'Bạn muốn tập trung vào mục tiêu gì?' }];
-    expect(wantsAiOperations('Tôi muốn học IELTS, mỗi ngày 2 giờ', history)).toBe(true);
+    expect(wantsAiOperations('Tôi muốn học IELTS, mỗi ngày 2 giờ', history)).toBe(false);
+    expect(wantsAiOperations('Được, làm đi', history)).toBe(false);
     expect(wantsAiOperations('Chỉ gợi ý, không tạo công việc', history)).toBe(false);
     expect(wantsAiOperations('Tóm tắt báo cáo', history)).toBe(false);
-    expect(wantsAiOperations('Được, làm đi', [{ role: 'user', content: 'Lập kế hoạch tuần này' }, { role: 'assistant', content: 'Đây là ba đầu việc ưu tiên.' }])).toBe(true);
+    expect(wantsAiOperations('Tạo công việc từ kế hoạch này', history)).toBe(true);
     expect(wantsAiOperations('Tôi có 2 giờ mỗi ngày', [{ role: 'user', content: 'Xin chào' }, { role: 'assistant', content: 'Bạn cần gì?' }])).toBe(false);
   });
 

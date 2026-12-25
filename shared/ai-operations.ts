@@ -217,21 +217,15 @@ export function aiOperationValidation(operation: AiOperation): string | null {
 
 const folded = (value: string): string => value.toLocaleLowerCase('vi').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
 const noOperations = (value: string): boolean => /(?:chi (?:goi y|phan tich|tom tat)|chi de xuat(?:\s+(?:tao|them|luu|sua|xoa|ghi|danh dau|cong viec|ke hoach)\b|[.!?]*$)|khong (?:can |tu |muon |muon tu )?(?:tao|them|luu|sua|dat|xoa|ghi|danh dau)|dung (?:tu )?(?:tao|them|luu|sua|dat|xoa|ghi)|do not (?:create|save|add|update|delete)|don.t (?:create|save|add|update|delete)|no need to (?:create|save|add|update|delete)|(?:only|just) (?:suggest|analy[sz]e|summarize))/.test(value);
-const planningIntent = (value: string): boolean => /(?:\b(?:lap|len|xay dung|viet|soan|thiet lap|lam) (?:cho (?:toi|minh) )?(?:mot |cac )?ke hoach\b|\bke hoach (?:ngay|hom nay|cho hom nay|cho ngay|tuan|thang|cho tuan|cho thang|cong viec|ca nhan|hoc tap|du an|cuoc song)\b|^ke hoach[.!?]*$|\bsap xep (?:lich|cong viec|ke hoach)\b|\b(?:chia (?:nho|thanh)|phan chia|chia) (?:(?:cac|mot|moi) )?(?:buoc|cong viec|ke hoach|muc tieu)\b|\b(?:bien|dua|chuyen) (?:ke hoach|nhung viec|cac viec|chung|no|nay) (?:thanh |vao )?(?:cac )?(?:cong viec|task|to-do)\b|\b(?:daily|today.s|weekly|monthly|personal|work|project|study) plan\b|\bplan (?:my|our|the|a|for|out|this)\b|\b(?:make|create|build|draft|write|help me|need|want|give me) (?:a |the |my )?plan\b|\bplanning (?:for|my|the|this)\b|\b(?:turn|convert) (?:this|the|my|that) plan into (?:tasks|to-do|action items)\b|^(?:plan|planning)[.!?]*$|\b(?:to-do list|action items|roadmap)\b)/.test(value);
 const operationIntent = (value: string): boolean => /\b(?:tao|them|luu|sua|cap nhat|dat lich|dat su kien|len lich|danh dau|hoan thanh|ghi nhan|ghi chi|ghi thu|ghi lai|ghi vao|nap|rut|tra no|thu no|xoa|doi|chuyen|ghim|bo ghim|create|add|save|update|edit|delete|schedule|mark|record|complete)\b/.test(value);
+const taskCreationIntent = (value: string): boolean => /(?:\b(?:turn|convert) (?:this|the|my|that) plan into (?:tasks|to-do|action items)\b|\b(?:bien|dua|chuyen) (?:ke hoach|nhung viec|cac viec|chung|no|nay)(?: (?:nay|do|vua|tren))? (?:thanh |vao )?(?:cac )?(?:cong viec|task|to-do)\b)/.test(value);
 
-export function wantsAiOperations(value: string, previous: readonly { role: string; content: string }[] = []): boolean {
+// Operations mode is opt-in per message: only an explicit action request (create/save/edit/
+// schedule...) turns it on, so ordinary conversation stays a plain chat with no task proposals.
+export function wantsAiOperations(value: string, _previous: readonly { role: string; content: string }[] = []): boolean {
   const text = folded(value);
   if (noOperations(text)) return false;
-  if (operationIntent(text)) return true;
-  if (/^(?:tom tat|giai thich|dich|thoi tiet|tin tuc|xin chao|cam on|summari[sz]e|explain|translate|weather|hello|thanks)\b/.test(text.trim())) return false;
-  if (planningIntent(text)) return true;
-  const recent = previous.slice(-8);
-  const assistant = [...recent].reverse().find(item => item.role === 'assistant');
-  const planning = [...recent].reverse().filter(item => item.role === 'user').some(item => { const content = folded(item.content); return !noOperations(content) && planningIntent(content); });
-  const clarification = assistant && /[?？]|\b(?:ban muon|ban co|ban can|ban dang|muc tieu|thoi gian|uu tien|what|which|how|when|would you|could you)\b/i.test(folded(assistant.content));
-  const affirmative = /^(?:duoc|ok|oke|yes|sure|dong y|lam di|hay lam|tiep tuc|go ahead)\b|\b(?:ke hoach (?:nay|do|vua|tren)|nhung viec (?:do|nay)|cac buoc (?:do|nay)|that plan|those tasks)\b/.test(text);
-  return Boolean(planning && assistant && (clarification || affirmative));
+  return operationIntent(text) || taskCreationIntent(text);
 }
 
 export function aiOperationInstruction(today: string, time?: string): string {

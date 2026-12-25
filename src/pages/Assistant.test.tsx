@@ -43,7 +43,7 @@ describe('AI assistant', () => {
     enterMessage('Giúp tôi lên kế hoạch');
     fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
     expect(await screen.findByText('Bắt đầu với việc quan trọng nhất.')).toBeTruthy();
-    expect(sendAiMessage).toHaveBeenCalledWith([{ role: 'user', content: 'Giúp tôi lên kế hoạch' }], undefined, expect.objectContaining({ operations: true }));
+    expect(sendAiMessage).toHaveBeenCalledWith([{ role: 'user', content: 'Giúp tôi lên kế hoạch' }]);
   });
 
   it('allows messages longer than 2,000 characters and keeps the full conversation', async () => {
@@ -176,21 +176,21 @@ describe('AI assistant', () => {
     app.user = { id: 'user-1', settings: {} };
     vi.mocked(sendAiMessage).mockImplementationOnce(async (_history, _preferences, options) => { options?.onOperations?.([{ type: 'task.create', title: 'Soạn báo cáo', steps: ['Thu thập'] }]); return 'Xem trước công việc.'; });
     render(<Assistant />); await screen.findByText('Đã cấu hình Gemini');
-    enterMessage('Lập kế hoạch hôm nay'); fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
+    enterMessage('Tạo công việc từ kế hoạch hôm nay'); fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
     expect(await screen.findByText('Xem trước công việc.')).toBeTruthy(); expect(screen.getByRole('region', { name: 'Đề xuất thao tác AI' })).toBeTruthy();
-    expect(sendAiMessage).toHaveBeenCalledWith([{ role: 'user', content: 'Lập kế hoạch hôm nay' }], undefined, expect.objectContaining({ operations: true }));
+    expect(sendAiMessage).toHaveBeenCalledWith([{ role: 'user', content: 'Tạo công việc từ kế hoạch hôm nay' }], undefined, expect.objectContaining({ operations: true }));
     expect(screen.getByText('Lịch sử thao tác trong phiên')).toBeTruthy(); expect(screen.getByText('Đề xuất #1')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Hủy / bỏ qua' })); expect(screen.queryByRole('region', { name: 'Đề xuất thao tác AI' })).toBeNull(); expect(screen.getByText('Đã bỏ qua')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Cuộc trò chuyện mới' })); expect(screen.queryByText('Lịch sử thao tác trong phiên')).toBeNull();
   });
 
-  it('turns a planning clarification into editable tasks and writes only after confirmation', async () => {
+  it('keeps plain planning as chat and turns an explicit task request into editable tasks saved only after confirmation', async () => {
     app.user = { id: 'user-1', settings: {} };
-    vi.mocked(sendAiMessage).mockImplementationOnce(async (_history, _preferences, options) => { expect(options?.operations).toBe(true); options?.onOperations?.([]); return 'Bạn muốn tập trung vào mục tiêu gì?'; }).mockImplementationOnce(async (_history, _preferences, options) => { expect(options?.operations).toBe(true); options?.onOperations?.([{ type: 'task.create', title: 'Ôn từ vựng IELTS', steps: ['Ôn 20 từ'], dueDate: '2026-12-21' }]); return 'Đây là công việc đề xuất; bạn có thể xác nhận để lưu.'; });
+    vi.mocked(sendAiMessage).mockImplementationOnce(async (_history, _preferences, options) => { expect(options).toBeUndefined(); return 'Bạn muốn tập trung vào mục tiêu gì?'; }).mockImplementationOnce(async (_history, _preferences, options) => { expect(options?.operations).toBe(true); options?.onOperations?.([{ type: 'task.create', title: 'Ôn từ vựng IELTS', steps: ['Ôn 20 từ'], dueDate: '2026-12-21' }]); return 'Đây là công việc đề xuất; bạn có thể xác nhận để lưu.'; });
     render(<Assistant />); await screen.findByText('Đã cấu hình Gemini');
     enterMessage('Giúp tôi lên kế hoạch'); fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' })); await screen.findByText('Bạn muốn tập trung vào mục tiêu gì?');
     expect(screen.queryByRole('region', { name: 'Đề xuất thao tác AI' })).toBeNull();
-    enterMessage('Tôi muốn học IELTS, mỗi ngày 2 giờ'); fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' })); await screen.findByText('Đây là công việc đề xuất; bạn có thể xác nhận để lưu.');
+    enterMessage('Tạo công việc từ kế hoạch này'); fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' })); await screen.findByText('Đây là công việc đề xuất; bạn có thể xác nhận để lưu.');
     expect(screen.getByRole('region', { name: 'Đề xuất thao tác AI' })).toBeTruthy(); expect(screen.getByText(/Có 1 công việc đề xuất/)).toBeTruthy(); expect(insertData).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('Tiêu đề 1'), { target: { value: 'Ôn IELTS mỗi ngày' } });
     await waitFor(() => expect((screen.getByRole('button', { name: /Xác nhận & lưu/ }) as HTMLButtonElement).disabled).toBe(false));
@@ -279,7 +279,7 @@ describe('AI assistant', () => {
   it('preserves editable proposals, linked references, selection and sensitive confirmation across routes', async () => {
     app.user = { id: 'user-1', settings: { aiWriteAccess: { finance: true } } };
     vi.mocked(sendAiMessage).mockImplementationOnce(async (_history, _preferences, options) => { options?.onOperations?.([{ type: 'task.create', title: 'Công việc gốc' }, { type: 'event.create', title: 'Lịch liên kết', taskRef: 'Công việc gốc', date: '2026-12-21', start: '09:00', end: '10:00' }, { type: 'transaction.create', kind: 'expense', amount: 120000, category: 'Ăn', date: '2026-12-21' }]); return 'Bản xem trước.'; });
-    render(routes(), '/assistant'); await screen.findByText('Đã cấu hình Gemini'); enterMessage('Lập kế hoạch hôm nay'); fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' })); await screen.findByText('Bản xem trước.');
+    render(routes(), '/assistant'); await screen.findByText('Đã cấu hình Gemini'); enterMessage('Tạo công việc từ kế hoạch hôm nay'); fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' })); await screen.findByText('Bản xem trước.');
     fireEvent.change(screen.getByLabelText('Tiêu đề 1'), { target: { value: '' } }); leave(); returnToChat();
     fireEvent.change(screen.getByLabelText('Tiêu đề 1'), { target: { value: 'Công việc mới' } }); expect((screen.getByLabelText('Liên kết công việc (tên hoặc ID) 2') as HTMLInputElement).value).toBe('Công việc mới');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn thao tác 2' })); fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn thao tác 3' })); fireEvent.click(screen.getByRole('checkbox', { name: 'Xác nhận riêng thao tác 3' }));
