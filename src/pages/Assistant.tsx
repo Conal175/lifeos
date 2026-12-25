@@ -10,8 +10,35 @@ import { getErrorMessage } from '../utils/errors';
 import { AI_OPERATION_LABELS, wantsAiOperations, type AiOperation } from '../../shared/ai-operations';
 import { AiOperationsPanel } from '../components/AiOperationsPanel';
 import { aiOperationTable, type AiOperationOutcome } from '../utils/ai-operations';
+import ReactMarkdown, { type Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import remarkBreaks from 'remark-breaks';
 
 const historyStatus = { proposed: 'Đề xuất', dismissed: 'Đã bỏ qua', ready: 'Sẵn sàng', saved: 'Đã lưu', skipped: 'Đã có', error: 'Lỗi', permission: 'Thiếu quyền' };
+
+// AI replies are Markdown; render them instead of showing raw ** and # characters.
+const markdownComponents: Components = {
+  p: ({ children }) => <p className="my-1 first:mt-0 last:mb-0">{children}</p>,
+  h1: ({ children }) => <p className="mt-2 mb-1 text-base font-semibold first:mt-0">{children}</p>,
+  h2: ({ children }) => <p className="mt-2 mb-1 text-sm font-semibold first:mt-0">{children}</p>,
+  h3: ({ children }) => <p className="mt-1.5 mb-1 font-semibold first:mt-0">{children}</p>,
+  h4: ({ children }) => <p className="mt-1.5 mb-1 font-semibold first:mt-0">{children}</p>,
+  h5: ({ children }) => <p className="mt-1 mb-1 font-semibold first:mt-0">{children}</p>,
+  h6: ({ children }) => <p className="mt-1 mb-1 font-semibold first:mt-0">{children}</p>,
+  ul: ({ children }) => <ul className="my-1 list-disc space-y-0.5 pl-5">{children}</ul>,
+  ol: ({ children }) => <ol className="my-1 list-decimal space-y-0.5 pl-5">{children}</ol>,
+  li: ({ children }) => <li className="marker:text-slate-400">{children}</li>,
+  strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+  em: ({ children }) => <em className="italic">{children}</em>,
+  code: ({ className, children }) => <code className={className || 'rounded bg-slate-200 px-1 py-0.5 text-xs dark:bg-slate-600'}>{children}</code>,
+  pre: ({ children }) => <pre className="my-1 overflow-x-auto rounded-lg bg-slate-900 p-2.5 text-xs text-slate-100">{children}</pre>,
+  a: ({ children, href }) => <a href={href} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-2">{children}</a>,
+  blockquote: ({ children }) => <blockquote className="my-1 border-l-2 border-slate-300 pl-2.5 italic dark:border-slate-500">{children}</blockquote>,
+  hr: () => <hr className="my-2 border-slate-200 dark:border-slate-600" />,
+  table: ({ children }) => <div className="my-1 overflow-x-auto"><table className="w-full border-collapse text-xs">{children}</table></div>,
+  th: ({ children }) => <th className="border border-slate-300 bg-slate-200 px-2 py-1 text-left font-semibold dark:border-slate-600 dark:bg-slate-600">{children}</th>,
+  td: ({ children }) => <td className="border border-slate-300 px-2 py-1 dark:border-slate-600">{children}</td>,
+};
 const prompts = [
   { icon: ListChecks, title: 'Lập kế hoạch hôm nay', text: 'Giúp tôi chọn 3 việc quan trọng nhất hôm nay, chia bước nhỏ và đề xuất công việc để tôi xác nhận và lưu.' },
   { icon: ListChecks, title: 'Tạo công việc từ kế hoạch', text: 'Hãy biến kế hoạch chúng ta vừa trao đổi thành các công việc cụ thể, có bước nhỏ; cho tôi xem trước để xác nhận trước khi lưu.' },
@@ -146,7 +173,7 @@ export function Assistant() {
           </div>
           <div ref={chatRef} className="h-[400px] space-y-4 overflow-y-auto p-5 sm:h-[460px] lg:h-[500px]" aria-live="polite">
             {messages.length === 0 && <div className="mx-auto flex h-full min-h-72 max-w-md flex-col items-center justify-center text-center"><div className="mb-4 flex h-16 w-16 items-center justify-center rounded-3xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-white shadow-lg shadow-indigo-500/25"><Sparkles className="h-7 w-7" /></div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Bạn muốn bắt đầu từ đâu?</h3><p className="mt-2 text-sm text-slate-500 dark:text-slate-400">{personalEnabled ? 'Chọn một gợi ý hoặc nhập câu hỏi. AI có thể dùng dữ liệu Life OS bạn đã cho phép.' : 'Chọn một gợi ý hoặc nhập câu hỏi của bạn. Trợ lý không tự đọc dữ liệu cá nhân.'}</p></div>}
-            {messages.map((message, index) => <div key={`${index}-${message.role}`} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}><div className={`min-w-0 max-w-[90%] whitespace-pre-wrap break-words rounded-2xl px-4 py-3 text-sm leading-6 sm:max-w-[80%] ${message.role === 'user' ? 'rounded-br-md bg-indigo-600 text-white' : 'rounded-bl-md bg-slate-100 text-slate-800 dark:bg-slate-700/70 dark:text-slate-100'}`}>{message.content}</div></div>)}
+            {messages.map((message, index) => { const assistant = message.role === 'assistant'; return <div key={`${index}-${message.role}`} className={`flex ${assistant ? 'justify-start' : 'justify-end'}`}><div className={`min-w-0 max-w-[90%] break-words rounded-2xl px-4 py-3 text-sm leading-6 sm:max-w-[80%] ${assistant ? 'rounded-bl-md bg-slate-100 text-slate-800 dark:bg-slate-700/70 dark:text-slate-100' : 'whitespace-pre-wrap rounded-br-md bg-indigo-600 text-white'}`}>{assistant ? <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]} components={markdownComponents}>{message.content}</ReactMarkdown> : message.content}</div></div>; })}
             {loading && <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400"><span className="h-2 w-2 animate-pulse rounded-full bg-indigo-500" /> Gemini đang suy nghĩ…</div>}
           </div>
           {error && <div role="alert" className="mx-5 mb-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200"><div>{error}</div>{retryable && <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2"><button type="button" onClick={() => retry()} disabled={loading} className="inline-flex items-center gap-1 font-semibold underline disabled:opacity-50"><RotateCcw className="h-3.5 w-3.5" /> Thử lại</button>{timedOut && activeModel !== DEFAULT_GEMINI_MODEL && <button type="button" onClick={() => retry(true)} disabled={loading} className="inline-flex items-center gap-1 font-semibold text-indigo-700 underline disabled:opacity-50 dark:text-indigo-300">Thử với {aiModelName(DEFAULT_GEMINI_MODEL)}</button>}</div>}{timedOut && activeModel !== DEFAULT_GEMINI_MODEL && <p className="mt-2 text-xs">Model nhanh chỉ dùng cho lần thử này; không thay đổi cài đặt đã lưu.</p>}</div>}

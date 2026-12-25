@@ -46,6 +46,17 @@ describe('AI assistant', () => {
     expect(sendAiMessage).toHaveBeenCalledWith([{ role: 'user', content: 'Giúp tôi lên kế hoạch' }]);
   });
 
+  it('renders assistant Markdown instead of raw formatting characters', async () => {
+    vi.mocked(sendAiMessage).mockResolvedValue('### Kế hoạch hôm nay\n- **Việc một**: hoàn thành sớm\n- Việc hai');
+    render(<Assistant />);
+    await screen.findByText('Đã cấu hình Gemini');
+    enterMessage('Tạo công việc giúp tôi');
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi tin nhắn' }));
+    expect(await screen.findByText('Việc một')).toBeTruthy();
+    expect(screen.getByText('Kế hoạch hôm nay')).toBeTruthy();
+    expect(screen.queryByText(/\*\*/)).toBeNull();
+  });
+
   it('allows messages longer than 2,000 characters and keeps the full conversation', async () => {
     vi.mocked(sendAiMessage).mockResolvedValue('Đã nhận.');
     render(<Assistant />); await screen.findByText('Đã cấu hình Gemini');
