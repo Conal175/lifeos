@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { aiThinkingOptions, DEFAULT_GEMINI_MODEL, normalizeAiModel, validateAiPreferences, type AiPreferences } from '../shared/ai-settings.js';
+import { aiModelName, aiThinkingOptions, DEFAULT_GEMINI_MODEL, normalizeAiModel, validateAiPreferences, type AiPreferences } from '../shared/ai-settings.js';
 import { AI_ACTION_RESPONSE_SCHEMA, aiActionInstruction, parseAiActionResponse, validateAiActionRequest, type AiActionRequest } from '../shared/ai-actions.js';
 import { AI_CHAT_OPERATIONS_SCHEMA, aiOperationInstruction, parseAiChatOperations } from '../shared/ai-operations.js';
 import { AiContextError, loadAiPersonalContext, timeInVietnam, todayInVietnam, type AiPersonalContext } from './ai-context.js';
@@ -16,7 +16,7 @@ interface ProviderFailure { code: string; message: string; httpStatus?: number }
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // Transport safety margin below Vercel's request limit; chat itself has no message/character cap.
 const RATE_LIMIT = 15;
 const RATE_WINDOW = 60_000;
-const PROVIDER_TIMEOUT = 20_000;
+const PROVIDER_TIMEOUT = 28_000; // One attempt gets room for thinking under load; the shared 48s deadline still caps the whole request.
 const REQUEST_TIMEOUT = 48_000; // Leave room for the browser's 55s limit even when authentication and context are slow.
 const AUTH_TIMEOUT = 10_000;
 const DIAGNOSTIC_TIMEOUT = 8_000;
@@ -106,7 +106,7 @@ async function retryDelay(deadline?: number): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, remainingTimeout(deadline, RETRY_DELAY)));
 }
 
-async function fetchProvider(fetcher: AiFetcher, url: string, init: RequestInit, attempts = 2, deadline?: number): Promise<{ response: Response; data: unknown }> {
+async function fetchProvider(fetcher: AiFetcher, url: string, init: RequestInit, attempts = 2, deadline?: number, retryTimeouts = true): Promise<{ response: Response; data: unknown }> {
   for (let attempt = 0; ; attempt++) {
     try {
       const result = await fetchWithTimeout(fetcher, url, init, remainingTimeout(deadline, PROVIDER_TIMEOUT), async (response, signal) => {
@@ -123,25 +123,35 @@ async function fetchProvider(fetcher: AiFetcher, url: string, init: RequestInit,
       return result;
     } catch (error) {
       if (attempt >= attempts - 1) throw error;
+      if (!retryTimeouts && timeoutError(error)) throw error; // a hang will hang again: hand over instead of waiting out a second timeout
       await retryDelay(deadline);
     }
   }
 }
 
 function fallbackConfig(config: ProviderConfig, env: AiEnvironment): ProviderConfig | null {
-  if (!config.native || config.model !== 'gemini-3.8-flash' || new URL(config.url).hostname !== 'generativelanguage.googleapis.com') return null;
+  if (!config.native || config.model === FALLBACK_GEMINI_MODEL || new URL(config.url).hostname !== 'generativelanguage.googleapis.com') return null;
   return providerConfig({ ...env, AI_API_URL: '', AI_MODEL: FALLBACK_GEMINI_MODEL });
 }
 
-async function requestProvider(config: ProviderConfig, env: AiEnvironment, key: string, messages: AiMessage[], preferences: AiPreferences, fetcher: AiFetcher, action?: AiActionRequest, context?: AiPersonalContext, operationTime?: { today: string; time: string }, deadline?: number) {
-  const fallback = preferences.model === 'default' ? fallbackConfig(config, env) : null;
+async function requestProvider(config: ProviderConfig, env: AiEnvironment, key: string, messages: AiMessage[], preferences: AiPreferences, fetcher: AiFetcher, action?: AiActionRequest, context?: AiPersonalContext, operationTime?: { today: string; time: string }, deadline?: number): Promise<{ response: Response; data: unknown; fastModel?: string }> {
+  // Fast-model safety net. The default model has always fallen back to it after a
+  // failed attempt. A model the user picked keeps its own retries for fast failures
+  // (never a silent swap), but a HANG is different: waiting out a second full timeout
+  // only delays the error, so it fails over to the fast model immediately and the
+  // reply carries a note saying which model actually answered.
+  const fast = config.model === FALLBACK_GEMINI_MODEL ? null : fallbackConfig(config, env);
+  const defaultFlow = preferences.model === 'default';
   const init = (target: ProviderConfig): RequestInit => ({ method: 'POST', headers: providerHeaders(target, key), body: JSON.stringify(providerPayload(target, messages, preferences, action, context, operationTime)) });
   try {
-    const primary = await fetchProvider(fetcher, config.url, init(config), fallback ? 1 : 2, deadline);
-    if (fallback && (primary.data === null && primary.response.ok || primary.response.status === 404 || TRANSIENT_PROVIDER_STATUSES.includes(primary.response.status))) return fetchProvider(fetcher, fallback.url, init(fallback), 1, deadline);
+    const primary = await fetchProvider(fetcher, config.url, init(config), defaultFlow && fast ? 1 : 2, deadline, !(fast && !defaultFlow));
+    if (defaultFlow && fast && (primary.data === null && primary.response.ok || primary.response.status === 404 || TRANSIENT_PROVIDER_STATUSES.includes(primary.response.status))) return fetchProvider(fetcher, fast.url, init(fast), 1, deadline);
     return primary;
   } catch (error) {
-    if (fallback) return fetchProvider(fetcher, fallback.url, init(fallback), 1, deadline);
+    if (fast && (defaultFlow || timeoutError(error))) {
+      const rescued = await fetchProvider(fetcher, fast.url, init(fast), 1, deadline);
+      return defaultFlow ? rescued : { ...rescued, fastModel: fast.model };
+    }
     throw error;
   }
 }
@@ -374,8 +384,9 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
 
   let response: Response;
   let data: unknown;
+  let fastModel: string | undefined;
   try {
-    ({ response, data } = await requestProvider(config, env, apiKey, messages, preferences, fetcher, action || undefined, context, operationsRequested === true ? { today: todayInVietnam(time), time: timeInVietnam(time) } : undefined, deadline));
+    ({ response, data, fastModel } = await requestProvider(config, env, apiKey, messages, preferences, fetcher, action || undefined, context, operationsRequested === true ? { today: todayInVietnam(time), time: timeInVietnam(time) } : undefined, deadline));
   } catch (error) {
     const failure = transportFailure(error);
     return json(502, { error: failure.message, code: failure.code });
@@ -385,6 +396,7 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
     return json(response.status === 429 ? 429 : response.status === 400 || response.status === 404 || response.status >= 500 ? 502 : 503, { error: failure.message, code: failure.code });
   }
   const { text, failure } = providerReply(data);
+  const rescueNote = fastModel ? `\n\n_⚡ Đã trả lời bằng ${aiModelName(fastModel)} do ${aiModelName(config.model)} phản hồi quá chậm — chỉ trong lần này._` : '';
   if (failure || !text) return json(502, { error: failure?.message || 'Gemini không trả về nội dung. Vui lòng thử lại.', code: failure?.code || 'AI_EMPTY_RESPONSE' });
   if (action) {
     const result = parseAiActionResponse(action.action, text, action.categories);
@@ -393,10 +405,10 @@ export async function processAiRequest(request: AiRequest, env: AiEnvironment = 
   }
   if (operationsRequested === true) {
     const result = parseAiChatOperations(text);
-    if (!result) return json(200, { reply: operationsReplyFallback(text), operations: [], ...(context ? { context: context.summary } : {}) });
-    return json(200, { ...result, ...(context ? { context: context.summary } : {}) });
+    if (!result) return json(200, { reply: operationsReplyFallback(text) + rescueNote, operations: [], ...(context ? { context: context.summary } : {}) });
+    return json(200, { ...result, reply: result.reply + rescueNote, ...(context ? { context: context.summary } : {}) });
   }
-  return json(200, { reply: text, ...(context ? { context: context.summary } : {}) });
+  return json(200, { reply: text + rescueNote, ...(context ? { context: context.summary } : {}) });
 }
 
 async function readBody(req: IncomingMessage & { body?: unknown }): Promise<unknown> {

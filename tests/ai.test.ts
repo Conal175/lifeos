@@ -211,15 +211,31 @@ describe('AI API', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
-  it('does not silently switch away from a model explicitly selected by a user', async () => {
+  it('rescues an explicitly selected model that hangs with the fast model and a note', async () => {
     const fetcher = vi.fn<AiFetcher>(async (input) => {
-      if (String(input).includes('/auth/v1/user')) return new Response(JSON.stringify({ id: 'explicit-model-timeout-user' }));
-      throw new DOMException('aborted', 'AbortError');
+      if (String(input).includes('/auth/v1/user')) return new Response(JSON.stringify({ id: 'explicit-timeout-user' }));
+      if (String(input).includes('gemini-3.6-flash')) throw new DOMException('aborted', 'AbortError');
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Trả lời nhanh.' }] } }] }));
     });
-    const request = post({ messages, settings: { model: 'gemini-3.8-flash' } }, { AI_MODEL: '' });
-    expect((await processAiRequest(request, request.env, fetcher)).body.code).toBe('AI_TIMEOUT');
-    expect(fetcher).toHaveBeenCalledTimes(3);
-    expect(fetcher.mock.calls.slice(1).every(([url]) => String(url).includes('gemini-3.8-flash'))).toBe(true);
+    const request = post({ messages, settings: { model: 'gemini-3.6-flash' } }, { AI_MODEL: '' });
+    const result = await processAiRequest(request, request.env, fetcher);
+    expect(result.status).toBe(200);
+    expect(result.body.reply).toContain('Trả lời nhanh.');
+    expect(result.body.reply).toContain('Gemini 3.5 Flash-Lite');
+    expect(result.body.reply).toContain('Gemini 3.6 Flash');
+    expect(fetcher).toHaveBeenCalledTimes(3); // auth + ONE attempt on the chosen model + fast rescue
+    expect(String(fetcher.mock.calls[1][0])).toContain('gemini-3.6-flash');
+    expect(String(fetcher.mock.calls[2][0])).toContain('gemini-3.5-flash-lite');
+  });
+
+  it('keeps an explicitly selected model for fast failures instead of swapping models', async () => {
+    const fetcher = vi.fn<AiFetcher>(async (input) => String(input).includes('/auth/v1/user')
+      ? new Response(JSON.stringify({ id: 'explicit-503-user' }))
+      : new Response('{}', { status: 503 }));
+    const request = post({ messages, settings: { model: 'gemini-3.6-flash' } }, { AI_MODEL: '' });
+    expect((await processAiRequest(request, request.env, fetcher)).body.code).toBe('AI_UNAVAILABLE');
+    expect(fetcher).toHaveBeenCalledTimes(3); // auth + two attempts on the chosen model
+    expect(fetcher.mock.calls.slice(1).every(([url]) => String(url).includes('gemini-3.6-flash'))).toBe(true);
   });
 
   it('honors an explicitly configured Gemini 3.8 model when it succeeds', async () => {
@@ -336,7 +352,7 @@ describe('AI API', () => {
       });
       const request = post({ messages }, { AI_MODEL: 'gemini-3.8-flash' });
       const result = processAiRequest(request, request.env, fetcher);
-      await vi.advanceTimersByTimeAsync(20_000);
+      await vi.advanceTimersByTimeAsync(28_000);
       expect(await result).toEqual({ status: 200, body: { reply: 'Phản hồi dự phòng' }, headers: undefined });
       expect(fetcher).toHaveBeenCalledTimes(3);
       expect(fetcher.mock.calls[2][0]).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
@@ -395,7 +411,9 @@ describe('AI API', () => {
       });
       const request = post({ messages }, { AI_MODEL: '' });
       const result = processAiRequest(request, request.env, fetcher);
-      await vi.advanceTimersByTimeAsync(40_299);
+      await vi.advanceTimersByTimeAsync(28_299); // first attempt hangs until the 28s provider timeout, retry waits 300ms
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(19_700); // second attempt runs on what the shared 48s deadline still allows
       expect(fetcher).toHaveBeenCalledTimes(3);
       await vi.advanceTimersByTimeAsync(1);
       expect(await result).toMatchObject({ status: 502, body: { code: 'AI_TIMEOUT' } });
