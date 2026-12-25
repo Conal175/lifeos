@@ -169,6 +169,8 @@ function sanitize(table: AiContextCategory, row: Row, config: Config, maps: { ha
   if (table === 'activities' && Array.isArray(row.logs)) { result.logs = nested(row.logs, 'logs', 8); result.logCount = row.logs.length; }
   if (table === 'journal' && Array.isArray(row.completed_habits)) result.completedHabits = row.completed_habits.flatMap((id: unknown) => { const name = linkedName(maps.habits, id); return name ? [name] : []; });
   if (table === 'debts' && result.paid_amount === undefined && typeof row.completed === 'boolean') result.paid_amount = row.completed ? number(row.amount) || 0 : 0;
+  // Raw 'owe'/'owed' tokens are easy to swap; spell out the direction for the model.
+  if (table === 'debts' && (result.type === 'owe' || result.type === 'owed')) result.direction = result.type === 'owe' ? 'tôi nợ người này — tôi sẽ trả tiền' : 'người này nợ tôi — tôi sẽ thu tiền';
   if (table === 'savings_goals') { const target = number(row.target); const current = number(row.current); if (target !== undefined && current !== undefined) result.remaining = Math.max(0, target - current); }
   if (table === 'investments') {
     const quantity = number(row.quantity); const buy = number(row.buy_price); const current = number(row.current_price);
