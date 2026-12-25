@@ -74,6 +74,7 @@ function toDbFormat(tableName: string, data: any) {
 
   const mappings: Record<string, string> = {
     dueDate: 'due_date', startDate: 'start_date', endDate: 'end_date',
+    weekStart: 'week_start', weekEnd: 'week_end',
     createdAt: 'created_at', updatedAt: 'updated_at', completedAt: 'completed_at',
     completedDates: 'completed_dates', sleepHours: 'sleep_hours',
     completedHabits: 'completed_habits', estimatedHours: 'estimated_hours',
@@ -129,6 +130,7 @@ export function fromDbFormat(tableName: string, dbData: any) {
 
   const mappings: Record<string, string> = {
     due_date: 'dueDate', start_date: 'startDate', end_date: 'endDate',
+    week_start: 'weekStart', week_end: 'weekEnd',
     created_at: 'createdAt', updated_at: 'updatedAt', completed_at: 'completedAt',
     completed_dates: 'completedDates', sleep_hours: 'sleepHours',
     completed_habits: 'completedHabits', estimated_hours: 'estimatedHours',

@@ -17,6 +17,7 @@ const googleCalendarDatesMigration = readFileSync(resolve('supabase/migrations/2
 const financeMigration = readFileSync(resolve('supabase/migrations/20261221070000_phase8_finance_investments.sql'), 'utf8');
 const transactionTimeMigration = readFileSync(resolve('supabase/migrations/20261221080000_phase9_transaction_time.sql'), 'utf8');
 const protectTriggerFixMigration = readFileSync(resolve('supabase/migrations/20261221090000_phase10_protect_balances_fix.sql'), 'utf8');
+const weeklyReviewMigration = readFileSync(resolve('supabase/migrations/20261225100000_phase11_weekly_reviews.sql'), 'utf8');
 let db: PGlite;
 
 async function scalar(sql: string, params: unknown[] = []) {
@@ -69,6 +70,8 @@ beforeAll(async () => {
   await db.exec(transactionTimeMigration);
   await db.exec(protectTriggerFixMigration);
   await db.exec(protectTriggerFixMigration);
+  await db.exec(weeklyReviewMigration);
+  await db.exec(weeklyReviewMigration);
   await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
 });
 
@@ -447,5 +450,35 @@ describe('phase 2 PostgreSQL backup', () => {
     await expect(db.query('SELECT public.lifeos_export_backup()')).rejects.toThrow('đăng nhập');
     await expect(importBackup({ notes: [note('n')] })).rejects.toThrow('đăng nhập');
     await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
+  });
+});
+
+describe('phase 11 weekly reviews', () => {
+  it('creates an owner-only weekly_reviews table keyed by one row per user per week', async () => {
+    expect(await scalar("SELECT count(*) FROM information_schema.tables WHERE table_name='weekly_reviews'")).toBe(1);
+    expect(await scalar("SELECT count(*) FROM information_schema.columns WHERE table_name='weekly_reviews' AND column_name IN ('week_start','week_end','stats','digest')")).toBe(4);
+    expect(await scalar("SELECT relrowsecurity FROM pg_class WHERE oid='public.weekly_reviews'::regclass")).toBe(true);
+    expect(await scalar("SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='weekly_reviews' AND qual LIKE '%auth.uid()%user_id%'")).toBe(1);
+    expect(await scalar("SELECT count(*) FROM pg_indexes WHERE tablename='weekly_reviews' AND indexname='idx_weekly_reviews_user_week'")).toBe(1);
+  });
+
+  it('keeps one row per owner and week and never shows another user their review', async () => {
+    try {
+      await db.query("INSERT INTO public.weekly_reviews(id,user_id,week_start,week_end,stats,digest) VALUES ('wr-1',$1,'2026-12-21','2026-12-27','{\"tasksDone\":3}'::jsonb,'Bản tổng kết')", [user]);
+      await db.query("INSERT INTO public.weekly_reviews(id,user_id,week_start,week_end,stats,digest) VALUES ('wr-2',$1,'2026-12-21','2026-12-27','{\"tasksDone\":9}'::jsonb,'Của người khác')", [other]);
+      await expect(db.query("INSERT INTO public.weekly_reviews(id,user_id,week_start,week_end) VALUES ('wr-3',$1,'2026-12-21','2026-12-27')", [user])).rejects.toThrow();
+      await db.exec('SET ROLE authenticated');
+      await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
+      expect(await scalar('SELECT count(*) FROM public.weekly_reviews')).toBe(1);
+      expect(await scalar('SELECT digest FROM public.weekly_reviews')).toBe('Bản tổng kết');
+      expect(await scalar("SELECT stats->>'tasksDone' FROM public.weekly_reviews")).toBe(3);
+      await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [other]);
+      expect(await scalar('SELECT count(*) FROM public.weekly_reviews')).toBe(1);
+      expect(await scalar('SELECT digest FROM public.weekly_reviews')).toBe('Của người khác');
+    } finally {
+      await db.exec('RESET ROLE');
+      await db.query('DELETE FROM public.weekly_reviews');
+      await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
+    }
   });
 });

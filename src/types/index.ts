@@ -255,5 +255,16 @@ export interface Notification {
   createdAt: string;
 }
 
+export interface WeeklyReview {
+  id: string;
+  userId: string;
+  weekStart: string;
+  weekEnd: string;
+  stats: Record<string, number | null>;
+  digest?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 // Storage mode type
 export type StorageMode = 'local' | 'cloud';
